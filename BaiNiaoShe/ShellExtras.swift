@@ -14,6 +14,7 @@ import WebKit
 ///   2) 量出浮层离屏幕顶还剩多少，用负 margin-top 顶上去；
 ///   3) 把 html/body 背景临时改成阅读器底色，任何残余缝隙都不会露出页面底色。
 /// 1.0.18 起改成全局隐藏：详情页、弹层压暗时同一条白条也会露出来。
+/// 1.0.19 起详情页那层苹果式圆角卡片的顶部灰带，用作品主色填满（detailFill）。
 extension ShellViewController {
 
     static func installReaderExtras(on controller: WKUserContentController) {
@@ -167,6 +168,40 @@ extension ShellViewController {
             try { window.webkit.messageHandlers.jmsBridge.postMessage({ type: 'bar', dark: !!dark }); } catch (e) {}
           }
 
+          // ---------- 详情页铺满：把卡片上方那条灰带用卡片自己的配色补上 ----------
+          var fillEl = null;
+
+          function detailFill() {
+            var stage = document.getElementById('detailStage');
+            var card = document.getElementById('appleDetailCard');
+            var bd = document.getElementById('detailBackdrop');
+            if (!fillEl || !fillEl.isConnected) {
+              fillEl = document.createElement('div');
+              fillEl.id = 'bnsDetailFill';
+              fillEl.style.cssText = 'position:absolute;left:0;right:0;top:0;pointer-events:none;z-index:771;display:none;';
+              (stage || document.body).appendChild(fillEl);
+            }
+            if (!card || !bd || !bd.classList.contains('open')) {
+              fillEl.style.display = 'none';
+              return;
+            }
+            var r = card.getBoundingClientRect();
+            var sr = (stage || document.body).getBoundingClientRect();
+            var h = Math.round(r.top - sr.top);
+            if (h <= 1) { fillEl.style.display = 'none'; return; }
+            var cs = getComputedStyle(card);
+            var theme = (cs.getPropertyValue('--theme-bg') || '').trim();
+            var bodyBg = '#fff';
+            var bodyEl = card.querySelector('.detail-white-body');
+            if (bodyEl) {
+              var bb = getComputedStyle(bodyEl).backgroundColor;
+              if (bb && bb !== 'rgba(0, 0, 0, 0)' && bb !== 'transparent') { bodyBg = bb; }
+            }
+            fillEl.style.background = (card.scrollTop < 200 && theme) ? theme : bodyBg;
+            fillEl.style.height = (h + 34) + 'px';
+            fillEl.style.display = 'block';
+          }
+
           var barSaved = null;
           var wasOpen = false;
 
@@ -186,6 +221,7 @@ extension ShellViewController {
               barSaved = null;
             }
             wasOpen = open;
+            detailFill();
           }
 
           tick();
@@ -215,6 +251,12 @@ extension ShellViewController {
           var layer, out, backEl, shadowEl;
           var state = { p: 0, dir: 'next', raf: 0, on: false };
           var press = { active: false, x0: 0, y0: 0, t0: 0, node: null, idx0: -1 };
+
+          function pressPoint(e) {
+            var t = e.touches && e.touches[0];
+            if (!t && e.changedTouches) { t = e.changedTouches[0]; }
+            return t || e;
+          }
 
           function installStyle() {
             if (document.getElementById(CSS_ID)) { return; }
@@ -354,35 +396,42 @@ extension ShellViewController {
             return !!t.closest('button, a, input, textarea, select, .nr-hl-popover, .nr-theme-sheet, .nr-note-modal, .nr-sub-backdrop, .nr-full-modal, .nr-toc-modal, .nr-highlight-bar, .nr-pill');
           }
 
-          function onDown(e) {
-            if (!ready() || interactive(e.target)) { return; }
+          function startPress(x, y, target) {
+            if (press.active) { return; }
+            if (!ready() || interactive(target)) { return; }
             press.active = true;
-            press.x0 = e.clientX;
-            press.y0 = e.clientY;
+            press.x0 = x;
+            press.y0 = y;
             press.t0 = performance.now();
             press.node = clonePage(currentSlot());
             press.idx0 = pageIndex();
           }
 
-          function onUp(e) {
+          function endPress(x, y) {
             if (!press.active) { return; }
             press.active = false;
-            var dx = Math.abs(e.clientX - press.x0);
-            var dy = Math.abs(e.clientY - press.y0);
+            var dx = Math.abs(x - press.x0);
+            var dy = Math.abs(y - press.y0);
             var dt = performance.now() - press.t0;
-            var node = press.node, idx0 = press.idx0;
+            var node = press.node;
             press.node = null;
-            if (!node || dx > 8 || dy > 8 || dt > 700) { return; }
+            if (!node || dx > 16 || dy > 16 || dt > 900) { return; }
             var w = width();
-            var x = e.clientX;
             if (x > w * 0.34 && x < w * 0.66) { return; }
             if (state.on) { finish(); }
             play(x > w / 2 ? 'next' : 'prev', node);
           }
 
           installStyle();
-          document.addEventListener('pointerdown', onDown, true);
-          document.addEventListener('pointerup', onUp, true);
+          // 站点在 touchstart 里 preventDefault 时，iOS 可能不再派发 pointerup，
+          // 所以 pointer 与 touch 两套都挂，靠 press.active 去重。
+          document.addEventListener('pointerdown', function (e) { startPress(e.clientX, e.clientY, e.target); }, true);
+          document.addEventListener('pointerup', function (e) { endPress(e.clientX, e.clientY); }, true);
+          document.addEventListener('touchstart', function (e) { var t = pressPoint(e); startPress(t.clientX, t.clientY, e.target); }, { capture: true, passive: true });
+          document.addEventListener('touchend', function (e) { var t = pressPoint(e); endPress(t.clientX, t.clientY); }, { capture: true, passive: true });
+          document.addEventListener('pointercancel', function () {
+            setTimeout(function () { press.active = false; press.node = null; }, 1200);
+          }, true);
           setInterval(function () { installStyle(); if (!state.on) { ensureLayer(); } }, 900);
 
           window.__bnsFoldState = function () { return { on: state.on, p: state.p, dir: state.dir }; };
