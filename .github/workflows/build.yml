@@ -71,14 +71,13 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.4
-          name: 白鸟社 1.0.4 · 未签名 IPA
+          tag_name: v1.0.5
+          name: 白鸟社 1.0.5 · 未签名 IPA
           body: |
             白鸟社 iOS 客户端（WKWebView 封装，未签名）。
 
-            - 1.0.4：全屏播放恢复完整画面（不裁切）；禁止原生双指缩放，避免页面被放大裁边
-            - 1.0.3：播放器覆盖层贴满全屏
-            - 1.0.1：锁定竖屏
+            - 1.0.5：播放器打开时允许真横屏，点全屏自动转横屏；全屏使用站点横屏布局，画面完整不裁切
+            - 1.0.4：禁止原生双指缩放
             - 最低系统版本：iOS 15.4
             - 安装方式：Sideloadly / AltStore / TrollStore 等自签工具
           files: BaiNiaoShe.ipa

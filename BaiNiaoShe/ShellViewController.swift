@@ -23,11 +23,28 @@ final class ShellViewController: UIViewController {
         }
     }
 
+    /// 播放器是否打开（决定是否允许横屏、是否隐藏系统状态栏）。
+    private var isPlayerOpen = false {
+        didSet {
+            guard isPlayerOpen != oldValue else { return }
+            setNeedsStatusBarAppearanceUpdate()
+            setNeedsUpdateOfHomeIndicatorAutoHidden()
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+            if !isPlayerOpen {
+                requestOrientation(.portrait)
+            }
+        }
+    }
+
+    /// 播放器是否处于“横屏全屏”状态（站点会给 overlay 加 is-landscape）。
     private var isPlayerFullscreen = false {
         didSet {
             guard isPlayerFullscreen != oldValue else { return }
             setNeedsStatusBarAppearanceUpdate()
             setNeedsUpdateOfHomeIndicatorAutoHidden()
+            if isPlayerFullscreen {
+                requestOrientation(.landscapeLeft)
+            }
         }
     }
 
@@ -47,16 +64,20 @@ final class ShellViewController: UIViewController {
     }
 
     override var prefersStatusBarHidden: Bool {
-        isPlayerFullscreen
+        isPlayerOpen
     }
 
     override var prefersHomeIndicatorAutoHidden: Bool {
-        isPlayerFullscreen
+        isPlayerOpen
     }
 
-    /// 站点按竖屏视口设计播放器的“横屏全屏”（CSS 旋转），必须锁定竖屏。
+    /// 平时锁竖屏；播放器打开后允许横屏，交给站点自己的横屏布局。
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        .portrait
+        isPlayerOpen ? .allButUpsideDown : .portrait
+    }
+
+    override var shouldAutorotate: Bool {
+        isPlayerOpen
     }
 
     // MARK: - Setup
@@ -188,6 +209,20 @@ final class ShellViewController: UIViewController {
         return container
     }
 
+    // MARK: - Orientation
+
+    private func requestOrientation(_ mask: UIInterfaceOrientationMask) {
+        if #available(iOS 16.0, *) {
+            guard let scene = view.window?.windowScene else { return }
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+        } else {
+            let target: UIInterfaceOrientation = mask.contains(.landscapeLeft) ? .landscapeLeft : .portrait
+            UIDevice.current.setValue(target.rawValue, forKey: "orientation")
+            UIViewController.attemptRotationToDeviceOrientation()
+        }
+    }
+
     // MARK: - Loading
 
     private func loadHome() {
@@ -251,11 +286,13 @@ final class ShellViewController: UIViewController {
     }
 
     private static let fullscreenCSS = """
-    html.is-real-phone #animePlayerOverlay.open.is-landscape{top:0!important;left:0!important;width:100vw!important;height:100vh!important;zoom:1!important;border-top-width:0!important;border-radius:0!important;}
-    #animePlayerOverlay.is-landscape .aplayer-stage-wrap{width:100vh!important;height:100vw!important;inset:50% auto auto 50%!important;transform:translate(-50%,-50%) rotate(90deg)!important;}
-    #animePlayerOverlay.is-landscape .aplayer-canvas-area{width:100%!important;height:100%!important;aspect-ratio:auto!important;}
-    #animePlayerOverlay.is-landscape .aplayer-video-el{object-fit:contain!important;}
-    .phone-shell:has(>#animePlayerOverlay.is-landscape)>.status-bar{opacity:0!important;}
+    @media (orientation: portrait) {
+      html.is-real-phone #animePlayerOverlay.open.is-landscape{top:0!important;left:0!important;width:100vw!important;height:100vh!important;zoom:1!important;border-top-width:0!important;border-radius:0!important;}
+      #animePlayerOverlay.is-landscape .aplayer-stage-wrap{width:100vh!important;height:100vw!important;inset:50% auto auto 50%!important;transform:translate(-50%,-50%) rotate(90deg)!important;}
+      #animePlayerOverlay.is-landscape .aplayer-canvas-area{width:100%!important;height:100%!important;aspect-ratio:auto!important;}
+    }
+    #animePlayerOverlay .aplayer-video-el{object-fit:contain!important;}
+    .phone-shell:has(>#animePlayerOverlay.open)>.status-bar{opacity:0!important;}
     """
 
     private static var fullscreenStyleScript: String {
@@ -355,19 +392,23 @@ final class ShellViewController: UIViewController {
         watch();
       }
 
+      var lastOpen = null;
       var lastFullscreen = null;
-      function syncPlayerFullscreen() {
-        var on = false;
+      function syncPlayerState() {
+        var open = false;
+        var fullscreen = false;
         try {
           var overlay = document.getElementById('animePlayerOverlay');
-          on = !!(overlay && overlay.classList.contains('is-landscape'));
+          open = !!(overlay && overlay.classList.contains('open'));
+          fullscreen = !!(overlay && overlay.classList.contains('is-landscape'));
         } catch (e) {}
-        if (on === lastFullscreen) { return; }
-        lastFullscreen = on;
-        post({ type: 'player', fullscreen: on });
+        if (open === lastOpen && fullscreen === lastFullscreen) { return; }
+        lastOpen = open;
+        lastFullscreen = fullscreen;
+        post({ type: 'player', open: open, fullscreen: fullscreen });
       }
-      window.__syncBainiaoPlayerFullscreen = syncPlayerFullscreen;
-      setInterval(syncPlayerFullscreen, 250);
+      window.__syncBainiaoPlayerState = syncPlayerState;
+      setInterval(syncPlayerState, 200);
     })();
     """#
 }
@@ -388,7 +429,9 @@ extension ShellViewController: WKScriptMessageHandler {
             isDarkTheme = dark
         case "player":
             let fullscreen = (payload["fullscreen"] as? Bool) ?? ((payload["fullscreen"] as? NSNumber)?.boolValue ?? false)
-            isPlayerFullscreen = fullscreen
+            let open = (payload["open"] as? Bool) ?? ((payload["open"] as? NSNumber)?.boolValue ?? fullscreen)
+            isPlayerOpen = open
+            isPlayerFullscreen = fullscreen && open
         default:
             break
         }
