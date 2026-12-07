@@ -106,11 +106,12 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.11
-          name: 白鸟社 1.0.11 · 未签名 IPA
+          tag_name: v1.0.12
+          name: 白鸟社 1.0.12 · 未签名 IPA
           body: |
             白鸟社 iOS 客户端（WKWebView 封装，未签名）。
 
+            - 1.0.12：修掉隐藏状态栏后阅读器顶部残留的浅色空条，小说/漫画真正铺满全屏（漫画顶部直接显示画面）
             - 1.0.11：小说/漫画阅读器打开时隐藏系统状态栏，真正全屏沉浸阅读（关闭后恢复）
             - 1.0.10：阅读器灵动岛适配补兜底（env(safe-area-inset-top) 取不到时按机型补 17px）
             - 1.0.9：小说顶栏下移避开状态栏，漫画阅读页顶部不再被时钟压住，漫画状态栏改深色字
