@@ -71,12 +71,12 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.2
-          name: 白鸟社 1.0.2 · 未签名 IPA
+          tag_name: v1.0.3
+          name: 白鸟社 1.0.3 · 未签名 IPA
           body: |
             白鸟社 iOS 客户端（WKWebView 封装，未签名）。
 
-            - 1.0.2：横屏全屏时铺满整屏（裁切边缘）、隐藏状态栏与 Home 指示条
+            - 1.0.3：横屏全屏时播放器覆盖层贴满全屏，画面铺满（裁切边缘），隐藏状态栏与 Home 指示条
             - 1.0.1：锁定竖屏，修复播放器“横屏全屏”被系统旋转干扰的问题
             - 最低系统版本：iOS 15.4
             - 安装方式：Sideloadly / AltStore / TrollStore 等自签工具

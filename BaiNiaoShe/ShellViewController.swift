@@ -246,6 +246,7 @@ final class ShellViewController: UIViewController {
     }
 
     private static let fullscreenCSS = """
+    html.is-real-phone #animePlayerOverlay.open.is-landscape{top:0!important;left:0!important;width:100vw!important;height:100vh!important;zoom:1!important;border-top-width:0!important;border-radius:0!important;}
     #animePlayerOverlay.is-landscape .aplayer-stage-wrap{width:100vh!important;height:100vw!important;inset:50% auto auto 50%!important;transform:translate(-50%,-50%) rotate(90deg)!important;}
     #animePlayerOverlay.is-landscape .aplayer-canvas-area{width:100%!important;height:100%!important;aspect-ratio:auto!important;}
     #animePlayerOverlay.is-landscape .aplayer-video-el{object-fit:cover!important;}
