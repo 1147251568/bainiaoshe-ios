@@ -1,0 +1,84 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare app icon
+        run: |
+          set -euo pipefail
+          UA="Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+          mkdir -p BaiNiaoShe/Assets.xcassets/AppIcon.appiconset
+          curl -fsSL -A "$UA" "https://bainiaoshe.com/icon-512.png?v=20261107h" -o icon_src.png
+          sips -z 1024 1024 icon_src.png --out BaiNiaoShe/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+          file BaiNiaoShe/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned app
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project BaiNiaoShe.xcodeproj \
+            -scheme BaiNiaoShe \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            -quiet \
+            build
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release-iphoneos/BaiNiaoShe.app"
+          ls -la "$APP"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP/Info.plist"
+          rm -rf Payload BaiNiaoShe.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/BaiNiaoShe.app
+          rm -rf Payload/BaiNiaoShe.app/_CodeSignature
+          zip -qry BaiNiaoShe.ipa Payload
+          ls -lh BaiNiaoShe.ipa
+          shasum -a 256 BaiNiaoShe.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BaiNiaoShe-unsigned-ipa
+          path: BaiNiaoShe.ipa
+          if-no-files-found: error
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: 白鸟社 1.0.0 · 未签名 IPA
+          body: |
+            白鸟社 iOS 客户端（WKWebView 封装，未签名）。
+
+            - 最低系统版本：iOS 15.4
+            - 安装方式：Sideloadly / AltStore / TrollStore 等自签工具
+          files: BaiNiaoShe.ipa
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

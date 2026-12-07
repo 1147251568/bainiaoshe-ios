@@ -1,0 +1,32 @@
+name: BaiNiaoShe
+options:
+  bundleIdPrefix: com.bainiaoshe
+  createIntermediateGroups: true
+  deploymentTarget:
+    iOS: "15.4"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  BaiNiaoShe:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.4"
+    sources:
+      - path: BaiNiaoShe
+        excludes:
+          - "Info.plist"
+    settings:
+      base:
+        PRODUCT_NAME: BaiNiaoShe
+        PRODUCT_BUNDLE_IDENTIFIER: com.bainiaoshe.app
+        INFOPLIST_FILE: BaiNiaoShe/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Manual
+        DEVELOPMENT_TEAM: ""
+    scheme:
+      gatherCoverageData: false
+      testTargets: []

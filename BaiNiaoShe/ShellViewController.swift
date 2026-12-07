@@ -1,0 +1,426 @@
+import UIKit
+import WebKit
+
+final class ShellViewController: UIViewController {
+
+    private enum Site {
+        static let homeURL = URL(string: "https://bainiaoshe.com/")!
+        static let host = "bainiaoshe.com"
+        static let bridgeName = "jmsBridge"
+    }
+
+    private lazy var webView: WKWebView = makeWebView()
+    private let refreshControl = UIRefreshControl()
+    private lazy var errorView: UIView = makeErrorView()
+
+    private weak var errorDetailLabel: UILabel?
+    private var lastRequestedURL: URL = Site.homeURL
+
+    private var isDarkTheme = false {
+        didSet {
+            guard isDarkTheme != oldValue else { return }
+            applyTheme()
+        }
+    }
+
+    // MARK: - Lifecycle
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .white
+        installWebView()
+        installRefreshControl()
+        installErrorView()
+        loadHome()
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        isDarkTheme ? .lightContent : .darkContent
+    }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
+    }
+
+    // MARK: - Setup
+
+    private func makeWebView() -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        configuration.allowsInlineMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = []
+
+        let controller = WKUserContentController()
+        controller.addUserScript(
+            WKUserScript(
+                source: Self.bootstrapScript,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+        )
+        controller.add(self, name: Site.bridgeName)
+        configuration.userContentController = controller
+
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        webView.customUserAgent = Self.safariUserAgent
+        webView.allowsBackForwardNavigationGestures = true
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.keyboardDismissMode = .interactive
+        webView.scrollView.alwaysBounceVertical = true
+        webView.scrollView.backgroundColor = .clear
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        if #available(iOS 16.4, *) {
+            webView.isInspectable = true
+        }
+        return webView
+    }
+
+    private func installWebView() {
+        view.addSubview(webView)
+        NSLayoutConstraint.activate([
+            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            webView.topAnchor.constraint(equalTo: view.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+    }
+
+    private func installRefreshControl() {
+        refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
+        webView.scrollView.refreshControl = refreshControl
+    }
+
+    private func installErrorView() {
+        view.addSubview(errorView)
+        NSLayoutConstraint.activate([
+            errorView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            errorView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            errorView.topAnchor.constraint(equalTo: view.topAnchor),
+            errorView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+    }
+
+    private func makeErrorView() -> UIView {
+        let container = UIView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.backgroundColor = .systemBackground
+        container.isHidden = true
+
+        let iconView = UIImageView(image: UIImage(systemName: "wifi.exclamationmark"))
+        iconView.tintColor = .tertiaryLabel
+        iconView.contentMode = .scaleAspectFit
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+
+        let titleLabel = UILabel()
+        titleLabel.text = "页面加载失败"
+        titleLabel.font = .systemFont(ofSize: 20, weight: .semibold)
+        titleLabel.textAlignment = .center
+
+        let detailLabel = UILabel()
+        detailLabel.text = "请检查网络连接后重试"
+        detailLabel.font = .systemFont(ofSize: 15)
+        detailLabel.textColor = .secondaryLabel
+        detailLabel.textAlignment = .center
+        detailLabel.numberOfLines = 0
+        errorDetailLabel = detailLabel
+
+        var buttonConfiguration = UIButton.Configuration.filled()
+        buttonConfiguration.title = "重新加载"
+        buttonConfiguration.cornerStyle = .capsule
+        buttonConfiguration.baseBackgroundColor = UIColor(red: 0.36, green: 0.35, blue: 0.87, alpha: 1.0)
+        let retryButton = UIButton(configuration: buttonConfiguration)
+        retryButton.addTarget(self, action: #selector(retryLoading), for: .touchUpInside)
+
+        let stack = UIStackView(arrangedSubviews: [iconView, titleLabel, detailLabel, retryButton])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 12
+        stack.setCustomSpacing(22, after: detailLabel)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: container.centerYAnchor, constant: -24),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 32),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -32),
+            iconView.widthAnchor.constraint(equalToConstant: 46),
+            iconView.heightAnchor.constraint(equalToConstant: 46),
+            retryButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 170),
+            retryButton.heightAnchor.constraint(equalToConstant: 46)
+        ])
+        return container
+    }
+
+    // MARK: - Loading
+
+    private func loadHome() {
+        lastRequestedURL = Site.homeURL
+        hideError()
+        webView.load(URLRequest(url: Site.homeURL))
+    }
+
+    @objc private func handleRefresh() {
+        hideError()
+        if webView.url == nil {
+            webView.load(URLRequest(url: lastRequestedURL))
+        } else {
+            webView.reload()
+        }
+    }
+
+    @objc private func retryLoading() {
+        hideError()
+        let target = webView.url ?? lastRequestedURL
+        lastRequestedURL = target
+        webView.load(URLRequest(url: target))
+    }
+
+    private func showError(_ error: Error) {
+        errorDetailLabel?.text = (error as NSError).localizedDescription
+        errorView.isHidden = false
+        view.bringSubviewToFront(errorView)
+        refreshControl.endRefreshing()
+    }
+
+    private func hideError() {
+        if !errorView.isHidden {
+            errorView.isHidden = true
+        }
+    }
+
+    private func applyTheme() {
+        let background: UIColor = isDarkTheme ? .black : .white
+        view.backgroundColor = background
+        webView.backgroundColor = background
+        webView.scrollView.backgroundColor = background
+        setNeedsStatusBarAppearanceUpdate()
+    }
+
+    // MARK: - Helpers
+
+    private static func isSiteURL(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        return host == Site.host || host.hasSuffix("." + Site.host)
+    }
+
+    private static var safariUserAgent: String {
+        let systemVersion = UIDevice.current.systemVersion
+        let underscored = systemVersion.replacingOccurrences(of: ".", with: "_")
+        let major = systemVersion.split(separator: ".").first.map(String.init) ?? "17"
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            return "Mozilla/5.0 (iPad; CPU OS \(underscored) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(major).0 Mobile/15E148 Safari/604.1"
+        }
+        return "Mozilla/5.0 (iPhone; CPU iPhone OS \(underscored) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(major).0 Mobile/15E148 Safari/604.1"
+    }
+
+    private static let bootstrapScript = #"""
+    (function () {
+      try {
+        Object.defineProperty(window.navigator, 'standalone', {
+          get: function () { return true; },
+          configurable: true
+        });
+      } catch (e) {}
+      try {
+        var nativeMatchMedia = window.matchMedia.bind(window);
+        window.matchMedia = function (query) {
+          if (typeof query === 'string' && query.indexOf('display-mode: standalone') !== -1) {
+            return {
+              matches: true,
+              media: query,
+              onchange: null,
+              addListener: function () {},
+              removeListener: function () {},
+              addEventListener: function () {},
+              removeEventListener: function () {},
+              dispatchEvent: function () { return false; }
+            };
+          }
+          return nativeMatchMedia(query);
+        };
+      } catch (e) {}
+      window.__BAINIAO_IOS_SHELL__ = true;
+      function post(payload) {
+        try { window.webkit.messageHandlers.jmsBridge.postMessage(payload); } catch (e) {}
+      }
+      function isDark() {
+        try {
+          var attr = document.documentElement.getAttribute('data-theme');
+          if (attr === 'dark') { return true; }
+          if (attr === 'light') { return false; }
+          if (window.JmsThemeMode && typeof window.JmsThemeMode.isDark === 'function') {
+            return !!window.JmsThemeMode.isDark();
+          }
+          return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        } catch (e) {
+          return false;
+        }
+      }
+      window.syncIosStatusBar = function () {
+        post({ type: 'theme', dark: isDark() });
+      };
+      function watch() {
+        try {
+          window.syncIosStatusBar();
+          var target = document.documentElement;
+          if (!target || !window.MutationObserver) { return; }
+          new MutationObserver(function () { window.syncIosStatusBar(); })
+            .observe(target, { attributes: true, attributeFilter: ['data-theme'] });
+        } catch (e) {}
+      }
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', watch);
+      } else {
+        watch();
+      }
+    })();
+    """#
+}
+
+// MARK: - WKScriptMessageHandler
+
+extension ShellViewController: WKScriptMessageHandler {
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == Site.bridgeName,
+              let payload = message.body as? [String: Any],
+              let type = payload["type"] as? String,
+              type == "theme"
+        else { return }
+
+        let dark = (payload["dark"] as? Bool) ?? ((payload["dark"] as? NSNumber)?.boolValue ?? false)
+        isDarkTheme = dark
+    }
+}
+
+// MARK: - WKNavigationDelegate
+
+extension ShellViewController: WKNavigationDelegate {
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.allow)
+            return
+        }
+
+        switch url.scheme?.lowercased() ?? "" {
+        case "http", "https":
+            if Self.isSiteURL(url) {
+                lastRequestedURL = url
+                decisionHandler(.allow)
+            } else {
+                openExternally(url)
+                decisionHandler(.cancel)
+            }
+        case "about", "data", "blob", "javascript", "file":
+            decisionHandler(.allow)
+        default:
+            openExternally(url)
+            decisionHandler(.cancel)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        refreshControl.endRefreshing()
+        hideError()
+        if let url = webView.url {
+            lastRequestedURL = url
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleFailure(error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        handleFailure(error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webView.reload()
+    }
+
+    private func handleFailure(_ error: Error) {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+            return
+        }
+        showError(error)
+    }
+
+    private func openExternally(_ url: URL) {
+        UIApplication.shared.open(url, options: [:], completionHandler: nil)
+    }
+}
+
+// MARK: - WKUIDelegate
+
+extension ShellViewController: WKUIDelegate {
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        guard let url = navigationAction.request.url else { return nil }
+        if Self.isSiteURL(url) {
+            webView.load(URLRequest(url: url))
+        } else {
+            openExternally(url)
+        }
+        return nil
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping () -> Void
+    ) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "好", style: .default) { _ in completionHandler() })
+        present(alert, animated: true)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler(true) })
+        present(alert, animated: true)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (String?) -> Void
+    ) {
+        let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
+        alert.addTextField { textField in
+            textField.text = defaultText
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(nil) })
+        alert.addAction(UIAlertAction(title: "确定", style: .default) { [weak alert] _ in
+            completionHandler(alert?.textFields?.first?.text)
+        })
+        present(alert, animated: true)
+    }
+}
