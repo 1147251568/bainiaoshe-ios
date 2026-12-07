@@ -47,6 +47,24 @@ extension ShellViewController {
             (document.head || document.documentElement).appendChild(s);
           }
 
+          // 个别 WKWebView 里 env(safe-area-inset-top) 会返回 0，按屏幕高度兜底（852/874/932/956 都是 59pt 灵动岛机型）。
+          function safeExtraPx() {
+            var probe = document.createElement('div');
+            probe.style.cssText = 'position:absolute;left:-9999px;top:0;width:1px;height:var(--bns-extra,0px);pointer-events:none;';
+            document.documentElement.appendChild(probe);
+            var px = probe.getBoundingClientRect().height;
+            probe.parentNode.removeChild(probe);
+            return px || 0;
+          }
+
+          function ensureExtra() {
+            if (safeExtraPx() > 0.5) { return; }
+            var h = Math.max(window.screen ? screen.height : 0, window.innerHeight || 0);
+            if (h === 852 || h === 874 || h === 932 || h === 956) {
+              document.documentElement.style.setProperty('--bns-extra', '17px');
+            }
+          }
+
           function mangaOpen() {
             var m = document.getElementById('mangaReaderOverlay');
             return !!(m && m.classList.contains('open'));
@@ -69,6 +87,7 @@ extension ShellViewController {
 
           function tick() {
             injectStyle();
+            ensureExtra();
             var open = mangaOpen();
             if (open) {
               if (!wasOpen) { barSaved = currentBarDark(); }
