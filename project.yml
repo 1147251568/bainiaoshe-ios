@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.19"
-    CURRENT_PROJECT_VERSION: "20"
+    MARKETING_VERSION: "1.0.20"
+    CURRENT_PROJECT_VERSION: "21"
 targets:
   BaiNiaoShe:
     type: application

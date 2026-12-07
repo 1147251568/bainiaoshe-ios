@@ -14,7 +14,7 @@ import WebKit
 ///   2) 量出浮层离屏幕顶还剩多少，用负 margin-top 顶上去；
 ///   3) 把 html/body 背景临时改成阅读器底色，任何残余缝隙都不会露出页面底色。
 /// 1.0.18 起改成全局隐藏：详情页、弹层压暗时同一条白条也会露出来。
-/// 1.0.19 起详情页那层苹果式圆角卡片的顶部灰带，用作品主色填满（detailFill）。
+/// 1.0.20 起详情卡片直接拉成整屏（去掉 16px 边距 / 60pt 顶部 / 圆角），内容用 padding 补回原位。
 extension ShellViewController {
 
     static func installReaderExtras(on controller: WKUserContentController) {
@@ -168,38 +168,50 @@ extension ShellViewController {
             try { window.webkit.messageHandlers.jmsBridge.postMessage({ type: 'bar', dark: !!dark }); } catch (e) {}
           }
 
-          // ---------- 详情页铺满：把卡片上方那条灰带用卡片自己的配色补上 ----------
-          var fillEl = null;
+          // ---------- 详情页整屏铺满 ----------
+          // 站点把详情卡片做成「16px 边距 + 60pt 顶部 + 32px 圆角」的苹果式浮层，
+          // 这里直接把卡片拉到整屏，再用 padding-top / sticky top 把内容按原位补回去。
+          var detailApplied = false;
 
-          function detailFill() {
-            var stage = document.getElementById('detailStage');
+          function detailFullBleed() {
             var card = document.getElementById('appleDetailCard');
+            if (!card) { return; }
             var bd = document.getElementById('detailBackdrop');
-            if (!fillEl || !fillEl.isConnected) {
-              fillEl = document.createElement('div');
-              fillEl.id = 'bnsDetailFill';
-              fillEl.style.cssText = 'position:absolute;left:0;right:0;top:0;pointer-events:none;z-index:771;display:none;';
-              (stage || document.body).appendChild(fillEl);
-            }
-            if (!card || !bd || !bd.classList.contains('open')) {
-              fillEl.style.display = 'none';
+            var open = !!(bd && bd.classList.contains('open') && !card.classList.contains('is-closing'));
+            var bar = card.querySelector('.detail-sticky-bar');
+            if (!open) {
+              if (detailApplied) {
+                card.style.removeProperty('clip-path');
+                card.style.removeProperty('translate');
+                card.style.removeProperty('padding-top');
+                card.style.removeProperty('background-color');
+                if (bar) { bar.style.removeProperty('top'); bar.style.removeProperty('padding-top'); }
+                detailApplied = false;
+              }
               return;
             }
-            var r = card.getBoundingClientRect();
-            var sr = (stage || document.body).getBoundingClientRect();
-            var h = Math.round(r.top - sr.top);
-            if (h <= 1) { fillEl.style.display = 'none'; return; }
-            var cs = getComputedStyle(card);
-            var theme = (cs.getPropertyValue('--theme-bg') || '').trim();
-            var bodyBg = '#fff';
-            var bodyEl = card.querySelector('.detail-white-body');
-            if (bodyEl) {
-              var bb = getComputedStyle(bodyEl).backgroundColor;
-              if (bb && bb !== 'rgba(0, 0, 0, 0)' && bb !== 'transparent') { bodyBg = bb; }
+            if (!detailApplied) {
+              var r0 = card.getBoundingClientRect();
+              card.dataset.bnsTop = String(Math.round(r0.top));
+              detailApplied = true;
+              card.style.setProperty('clip-path', 'inset(0px)', 'important');
+              card.style.setProperty('translate', 'none', 'important');
+              if (bar) {
+                var safe = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sys-top')) || 47;
+                bar.style.setProperty('top', Math.round(safe - r0.top) + 'px', 'important');
+                bar.style.setProperty('padding-top', '12px', 'important');
+              }
             }
-            fillEl.style.background = (card.scrollTop < 200 && theme) ? theme : bodyBg;
-            fillEl.style.height = (h + 34) + 'px';
-            fillEl.style.display = 'block';
+            var t = parseInt(card.dataset.bnsTop || '0', 10) || 0;
+            if (card.style.getPropertyValue('padding-top') !== (t + 'px')) {
+              card.style.setProperty('padding-top', t + 'px', 'important');
+            }
+            // 卡片本体是透明的（米色/主色来自 hero 子元素），铺满后顶部会露出下层的首页，
+            // 所以把卡片自己的底色设成作品主色，正文区由 .detail-white-body 盖住。
+            var theme = (getComputedStyle(card).getPropertyValue('--theme-bg') || '').trim();
+            if (theme && card.style.getPropertyValue('background-color') !== theme) {
+              card.style.setProperty('background-color', theme, 'important');
+            }
           }
 
           var barSaved = null;
@@ -221,7 +233,7 @@ extension ShellViewController {
               barSaved = null;
             }
             wasOpen = open;
-            detailFill();
+            detailFullBleed();
           }
 
           tick();
@@ -250,6 +262,22 @@ extension ShellViewController {
 
           var layer, out, backEl, shadowEl;
           var state = { p: 0, dir: 'next', raf: 0, on: false };
+          var dbgStat = { down: 0, up: 0, play: 0, ov: 0, lay: 0 };
+          var dbgEl = null;
+
+          function dbgShow() {
+            var r = reader();
+            var on = !!(r && r.classList.contains('open') && window.__bnsFoldDebug !== false);
+            if (!on) { if (dbgEl) { dbgEl.style.display = 'none'; } return; }
+            if (!dbgEl || !dbgEl.isConnected) {
+              dbgEl = document.createElement('div');
+              dbgEl.id = 'bnsFoldDbg';
+              dbgEl.style.cssText = 'position:fixed;left:6px;bottom:10px;z-index:2147483000;pointer-events:none;font:10px/1.45 -apple-system,sans-serif;color:rgba(0,0,0,.62);background:rgba(255,255,255,.78);padding:3px 6px;border-radius:5px;';
+              document.body.appendChild(dbgEl);
+            }
+            dbgEl.style.display = 'block';
+            dbgEl.textContent = 'fold rdy:' + (ready() ? 1 : 0) + ' ov:' + dbgStat.ov + ' lay:' + dbgStat.lay + ' d:' + dbgStat.down + ' u:' + dbgStat.up + ' p:' + dbgStat.play + ' on:' + (state.on ? 1 : 0);
+          }
           var press = { active: false, x0: 0, y0: 0, t0: 0, node: null, idx0: -1 };
 
           function pressPoint(e) {
@@ -274,7 +302,7 @@ extension ShellViewController {
           function width() { var r = reader(); return (r && r.clientWidth) || 393; }
 
           function ensureLayer() {
-            var ov = document.getElementById('nrTurnOverlay');
+            var ov = document.getElementById('nrTurnOverlay') || reader();
             if (!ov) { return false; }
             if (!layer || !layer.isConnected) {
               layer = document.createElement('div');
@@ -362,6 +390,7 @@ extension ShellViewController {
 
           function play(dir, node) {
             if (!node || !ensureLayer()) { return; }
+            dbgStat.play++;
             state.dir = dir;
             state.on = true;
             out.innerHTML = '';
@@ -397,6 +426,7 @@ extension ShellViewController {
           }
 
           function startPress(x, y, target) {
+            dbgStat.down++;
             if (press.active) { return; }
             if (!ready() || interactive(target)) { return; }
             press.active = true;
@@ -408,6 +438,7 @@ extension ShellViewController {
           }
 
           function endPress(x, y) {
+            dbgStat.up++;
             if (!press.active) { return; }
             press.active = false;
             var dx = Math.abs(x - press.x0);
@@ -432,9 +463,13 @@ extension ShellViewController {
           document.addEventListener('pointercancel', function () {
             setTimeout(function () { press.active = false; press.node = null; }, 1200);
           }, true);
-          setInterval(function () { installStyle(); if (!state.on) { ensureLayer(); } }, 900);
+          setInterval(function () {
+            installStyle();
+            if (!state.on) { dbgStat.lay = ensureLayer() ? 1 : 0; }
+            dbgShow();
+          }, 900);
 
-          window.__bnsFoldState = function () { return { on: state.on, p: state.p, dir: state.dir }; };
+          window.__bnsFoldState = function () { return { on: state.on, p: state.p, dir: state.dir, dbg: dbgStat }; };
         })();
         """#
     }
