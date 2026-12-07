@@ -96,6 +96,11 @@ final class ShellViewController: UIViewController {
         webView.scrollView.keyboardDismissMode = .interactive
         webView.scrollView.alwaysBounceVertical = true
         webView.scrollView.backgroundColor = .clear
+        // 禁止原生双指缩放：站点自己实现了阅读器缩放，两层叠在一起会把页面放大裁边。
+        webView.scrollView.minimumZoomScale = 1
+        webView.scrollView.maximumZoomScale = 1
+        webView.scrollView.bouncesZoom = false
+        webView.scrollView.pinchGestureRecognizer?.isEnabled = false
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.navigationDelegate = self
@@ -249,8 +254,8 @@ final class ShellViewController: UIViewController {
     html.is-real-phone #animePlayerOverlay.open.is-landscape{top:0!important;left:0!important;width:100vw!important;height:100vh!important;zoom:1!important;border-top-width:0!important;border-radius:0!important;}
     #animePlayerOverlay.is-landscape .aplayer-stage-wrap{width:100vh!important;height:100vw!important;inset:50% auto auto 50%!important;transform:translate(-50%,-50%) rotate(90deg)!important;}
     #animePlayerOverlay.is-landscape .aplayer-canvas-area{width:100%!important;height:100%!important;aspect-ratio:auto!important;}
-    #animePlayerOverlay.is-landscape .aplayer-video-el{object-fit:cover!important;}
-    #animePlayerOverlay.is-landscape .aplayer-scene-img{object-fit:cover!important;}
+    #animePlayerOverlay.is-landscape .aplayer-video-el{object-fit:contain!important;}
+    .phone-shell:has(>#animePlayerOverlay.is-landscape)>.status-bar{opacity:0!important;}
     """
 
     private static var fullscreenStyleScript: String {
@@ -426,6 +431,9 @@ extension ShellViewController: WKNavigationDelegate {
         hideError()
         if let url = webView.url {
             lastRequestedURL = url
+        }
+        if webView.scrollView.zoomScale != 1 {
+            webView.scrollView.setZoomScale(1, animated: false)
         }
     }
 
