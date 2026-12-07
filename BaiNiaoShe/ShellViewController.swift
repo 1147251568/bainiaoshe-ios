@@ -23,6 +23,14 @@ final class ShellViewController: UIViewController {
         }
     }
 
+    private var isPlayerFullscreen = false {
+        didSet {
+            guard isPlayerFullscreen != oldValue else { return }
+            setNeedsStatusBarAppearanceUpdate()
+            setNeedsUpdateOfHomeIndicatorAutoHidden()
+        }
+    }
+
     // MARK: - Lifecycle
 
     override func viewDidLoad() {
@@ -36,6 +44,14 @@ final class ShellViewController: UIViewController {
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
         isDarkTheme ? .lightContent : .darkContent
+    }
+
+    override var prefersStatusBarHidden: Bool {
+        isPlayerFullscreen
+    }
+
+    override var prefersHomeIndicatorAutoHidden: Bool {
+        isPlayerFullscreen
     }
 
     /// 站点按竖屏视口设计播放器的“横屏全屏”（CSS 旋转），必须锁定竖屏。
@@ -59,6 +75,13 @@ final class ShellViewController: UIViewController {
             WKUserScript(
                 source: Self.bootstrapScript,
                 injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+        )
+        controller.addUserScript(
+            WKUserScript(
+                source: Self.fullscreenStyleScript,
+                injectionTime: .atDocumentEnd,
                 forMainFrameOnly: true
             )
         )
@@ -222,6 +245,36 @@ final class ShellViewController: UIViewController {
         return "Mozilla/5.0 (iPhone; CPU iPhone OS \(underscored) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(major).0 Mobile/15E148 Safari/604.1"
     }
 
+    private static let fullscreenCSS = """
+    #animePlayerOverlay.is-landscape .aplayer-stage-wrap{width:100vh!important;height:100vw!important;inset:50% auto auto 50%!important;transform:translate(-50%,-50%) rotate(90deg)!important;}
+    #animePlayerOverlay.is-landscape .aplayer-canvas-area{width:100%!important;height:100%!important;aspect-ratio:auto!important;}
+    #animePlayerOverlay.is-landscape .aplayer-video-el{object-fit:cover!important;}
+    #animePlayerOverlay.is-landscape .aplayer-scene-img{object-fit:cover!important;}
+    """
+
+    private static var fullscreenStyleScript: String {
+        """
+        (function () {
+          var css = `\(fullscreenCSS)`;
+          function inject() {
+            try {
+              if (document.getElementById('bns-fullscreen-style')) { return; }
+              var style = document.createElement('style');
+              style.id = 'bns-fullscreen-style';
+              style.textContent = css;
+              (document.head || document.documentElement).appendChild(style);
+            } catch (e) {}
+          }
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', inject);
+          } else {
+            inject();
+          }
+          setInterval(inject, 2000);
+        })();
+        """
+    }
+
     private static let bootstrapScript = #"""
     (function () {
       try {
@@ -295,6 +348,20 @@ final class ShellViewController: UIViewController {
       } else {
         watch();
       }
+
+      var lastFullscreen = null;
+      function syncPlayerFullscreen() {
+        var on = false;
+        try {
+          var overlay = document.getElementById('animePlayerOverlay');
+          on = !!(overlay && overlay.classList.contains('is-landscape'));
+        } catch (e) {}
+        if (on === lastFullscreen) { return; }
+        lastFullscreen = on;
+        post({ type: 'player', fullscreen: on });
+      }
+      window.__syncBainiaoPlayerFullscreen = syncPlayerFullscreen;
+      setInterval(syncPlayerFullscreen, 250);
     })();
     """#
 }
@@ -309,10 +376,16 @@ extension ShellViewController: WKScriptMessageHandler {
         else { return }
 
         let type = payload["type"] as? String
-        guard type == "bar" || type == "theme" else { return }
-
-        let dark = (payload["dark"] as? Bool) ?? ((payload["dark"] as? NSNumber)?.boolValue ?? false)
-        isDarkTheme = dark
+        switch type {
+        case "bar", "theme":
+            let dark = (payload["dark"] as? Bool) ?? ((payload["dark"] as? NSNumber)?.boolValue ?? false)
+            isDarkTheme = dark
+        case "player":
+            let fullscreen = (payload["fullscreen"] as? Bool) ?? ((payload["fullscreen"] as? NSNumber)?.boolValue ?? false)
+            isPlayerFullscreen = fullscreen
+        default:
+            break
+        }
     }
 }
 
