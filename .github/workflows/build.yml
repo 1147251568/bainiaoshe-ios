@@ -1,6 +1,6 @@
 name: Build IPA
 
-# retry: macos hosted runner capacity (4)
+# retry: macos hosted runner capacity (5)
 concurrency:
   group: build-main
   cancel-in-progress: true
@@ -115,11 +115,12 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.21
-          name: 白鸟社 1.0.21 · 未签名 IPA
+          tag_name: v1.0.22
+          name: 白鸟社 1.0.22 · 未签名 IPA
           body: |
             白鸟社 iOS 客户端（WKWebView 封装，未签名）。
 
+            - 1.0.22：详情页真正贴到屏幕顶（去掉站点预留的上移量），封面从灵动岛下方起；翻页改成按下即冻结上一页，抬手无变化立即恢复，动画和换页对齐
             - 1.0.21：翻页动画改成「检测到换页就播」——按下先冻结上一页，页面一变就卷过去，不再依赖点按坐标和触摸事件时序
             - 1.0.20：详情页改成真正的整屏铺满（含左右两侧与圆角）
             - 1.0.19：详情页上方的灰带用作品主色填满；仿真翻页补上 iOS 触摸事件这条路（站点会拦 touchstart）

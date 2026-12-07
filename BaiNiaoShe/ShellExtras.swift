@@ -14,7 +14,7 @@ import WebKit
 ///   2) 量出浮层离屏幕顶还剩多少，用负 margin-top 顶上去；
 ///   3) 把 html/body 背景临时改成阅读器底色，任何残余缝隙都不会露出页面底色。
 /// 1.0.18 起改成全局隐藏：详情页、弹层压暗时同一条白条也会露出来。
-/// 1.0.20 起详情卡片直接拉成整屏（去掉 16px 边距 / 60pt 顶部 / 圆角），内容用 padding 补回原位。
+/// 1.0.22 起详情页把站点整体上移的舞台拉回 0，卡片去掉 translate/圆角/边距，内容贴到屏幕顶。
 extension ShellViewController {
 
     static func installReaderExtras(on controller: WKUserContentController) {
@@ -27,7 +27,7 @@ extension ShellViewController {
             )
         )
 
-        // 站点新版阅读器换成三页滑移且没有过渡动画，单独挂一层折页动画覆盖。
+        // 站点阅读器换页是瞬切且没有过渡，单独挂一层折页动画覆盖。
         controller.addUserScript(
             WKUserScript(
                 source: readerFoldScript,
@@ -169,8 +169,8 @@ extension ShellViewController {
           }
 
           // ---------- 详情页整屏铺满 ----------
-          // 站点把详情卡片做成「16px 边距 + 60pt 顶部 + 32px 圆角」的苹果式浮层，
-          // 这里直接把卡片拉到整屏，再用 padding-top / sticky top 把内容按原位补回去。
+          // 站点把「舞台」整体上移 -safe（卡片靠 translate 60px 露出背后一缝），
+          // 这里把舞台拉回 0、卡片去掉 translate / 圆角 / 16px 边距，内容直接贴到屏幕顶。
           var detailApplied = false;
 
           function detailFullBleed() {
@@ -184,29 +184,40 @@ extension ShellViewController {
                 card.style.removeProperty('clip-path');
                 card.style.removeProperty('translate');
                 card.style.removeProperty('padding-top');
+                card.style.removeProperty('width');
+                card.style.removeProperty('height');
+                var h0 = card.querySelector('.detail-colored-hero');
+                if (h0) { h0.style.removeProperty('margin-top'); }
                 card.style.removeProperty('background-color');
+                var st0 = card.parentElement;
+                if (st0) { st0.style.removeProperty('top'); st0.style.removeProperty('height'); }
                 if (bar) { bar.style.removeProperty('top'); bar.style.removeProperty('padding-top'); }
                 detailApplied = false;
               }
               return;
             }
             if (!detailApplied) {
-              var r0 = card.getBoundingClientRect();
-              card.dataset.bnsTop = String(Math.round(r0.top));
               detailApplied = true;
+              var stage = card.parentElement;
+              if (stage) {
+                stage.style.setProperty('top', '0px', 'important');
+                stage.style.setProperty('height', '100vh', 'important');
+              }
               card.style.setProperty('clip-path', 'inset(0px)', 'important');
               card.style.setProperty('translate', 'none', 'important');
+              var safe = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sys-top')) || 47;
+              card.style.setProperty('padding-top', '0px', 'important');
+              card.style.setProperty('width', '100%', 'important');
+              card.style.setProperty('height', '100vh', 'important');
+              // 顶部留 12px 给封面别贴到灵动岛上（hero 背景透明，看起来仍是整片主色）
+              var hero = card.querySelector('.detail-colored-hero');
+              if (hero) { hero.style.setProperty('margin-top', '12px', 'important'); }
               if (bar) {
-                var safe = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sys-top')) || 47;
-                bar.style.setProperty('top', Math.round(safe - r0.top) + 'px', 'important');
-                bar.style.setProperty('padding-top', '12px', 'important');
+                bar.style.setProperty('top', Math.round(safe) + 'px', 'important');
+                bar.style.setProperty('padding-top', '0px', 'important');
               }
             }
-            var t = parseInt(card.dataset.bnsTop || '0', 10) || 0;
-            if (card.style.getPropertyValue('padding-top') !== (t + 'px')) {
-              card.style.setProperty('padding-top', t + 'px', 'important');
-            }
-            // 卡片本体是透明的（米色/主色来自 hero 子元素），铺满后顶部会露出下层的首页，
+            // 卡片本体是透明的（主色来自 hero 子元素），铺满后顶部会露出下层的首页，
             // 所以把卡片自己的底色设成作品主色，正文区由 .detail-white-body 盖住。
             var theme = (getComputedStyle(card).getPropertyValue('--theme-bg') || '').trim();
             if (theme && card.style.getPropertyValue('background-color') !== theme) {
@@ -242,8 +253,8 @@ extension ShellViewController {
         """#
     }
 
-    /// 阅读器折页动画：站点换页是瞬切（transition:all 0s），这里在「页面文本发生变化」的那一刻
-    /// 用上一页快照做一次卷页覆盖。不依赖点按坐标、不依赖事件顺序：只轮询可见页文本。
+    /// 阅读器折页动画：站点换页是瞬切（transition:all 0s），这里在「页面内容发生变化」的那一刻
+    /// 用上一页快照做一次卷页覆盖；按下就先冻结上一页，肉眼看到的是抬手就翻。
     static var readerFoldScript: String {
         #"""
         (function () {
@@ -309,8 +320,7 @@ extension ShellViewController {
               var el = document.getElementById(ids[i]);
               if (el && Math.abs(slotX(el)) < 2) { return el; }
             }
-            var any = document.querySelector('#nrTurnOverlay .nr-turn-top-leaf');
-            return any;
+            return document.querySelector('#nrTurnOverlay .nr-turn-top-leaf');
           }
 
           // 换页指纹：正文字 + 页码/百分比。任一变化都说明换页了。
@@ -422,13 +432,14 @@ extension ShellViewController {
             out.style.clipPath = 'none';
             out.style.transform = 'none';
             layer.classList.add('on');
-            apply(0);
-            var from = 0, t0 = performance.now(), dur = 340;
+            var from = 0.08;
+            apply(from);
+            var t0 = performance.now(), dur = 320;
             cancelAnimationFrame(state.raf);
             function frame(now) {
               var t = Math.min(1, (now - t0) / dur);
               var k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-              apply(from + k);
+              apply(from + k * (1 - from));
               if (t < 1) { state.raf = requestAnimationFrame(frame); }
               else { finish(); }
             }
@@ -519,7 +530,7 @@ extension ShellViewController {
               dbg.turns++;
               lastSig = t;
               playTurn();
-            } else if (armed && performance.now() - armedAt > 500) {
+            } else if (armed && performance.now() - armedAt > 320) {
               disarm();
             } else if (!armed && !state.on && performance.now() - snapAt > 1500) {
               takeSnap();
@@ -527,12 +538,18 @@ extension ShellViewController {
             dbgShow();
           }
 
-          // 只用来判断翻页方向，不参与触发。
+          // 按下即冻结（位置只用来判断方向，不参与触发）。
           function pressAt(x) {
             lastX = x;
             lastXT = performance.now();
-            var w = width();
-            if (x < w * 0.32 || x > w * 0.68) { arm(); }
+            arm();
+          }
+
+          function releaseAt() {
+            if (!armed) { return; }
+            setTimeout(function () {
+              if (armed && !state.on) { disarm(); }
+            }, 90);
           }
 
           document.addEventListener('pointerdown', function (e) { pressAt(e.clientX); }, true);
@@ -540,6 +557,8 @@ extension ShellViewController {
             var t = e.touches && e.touches[0];
             if (t) { pressAt(t.clientX); }
           }, { capture: true, passive: true });
+          document.addEventListener('pointerup', function () { releaseAt(); }, true);
+          document.addEventListener('touchend', function () { releaseAt(); }, { capture: true, passive: true });
 
           setTimeout(poll, 200);
           setInterval(poll, 60);
