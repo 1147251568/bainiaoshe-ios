@@ -24,6 +24,15 @@ extension ShellViewController {
                 forMainFrameOnly: true
             )
         )
+
+        // 站点新版阅读器换成三页滑移且没有过渡动画，单独挂一层折页动画覆盖。
+        controller.addUserScript(
+            WKUserScript(
+                source: readerFoldScript,
+                injectionTime: .atDocumentEnd,
+                forMainFrameOnly: true
+            )
+        )
     }
 
     static var readerLayoutScript: String {
@@ -179,6 +188,202 @@ extension ShellViewController {
 
           tick();
           setInterval(tick, 350);
+        })();
+        """#
+    }
+
+    /// 阅读器折页动画：监听左右点按翻页，用旧页快照做一次卷页覆盖，补回仿真翻书手感。
+    static var readerFoldScript: String {
+        #"""
+        (function () {
+          if (window.__bnsFoldInit) { return; }
+          window.__bnsFoldInit = true;
+
+          var CSS_ID = 'bns-fold-style';
+          var CSS_TEXT = [
+            '#bnsFold{position:absolute;inset:0;z-index:45;pointer-events:none;overflow:hidden;display:none;}',
+            '#bnsFold.on{display:block;}',
+            '#bnsFoldOut{position:absolute;inset:0;overflow:hidden;will-change:clip-path,transform;}',
+            '#bnsFoldOut>.nr-turn-top-leaf{position:absolute !important;inset:0 !important;transform:none !important;transition:none !important;}',
+            '#bnsFoldOut .nr-page-counter{display:none !important;}',
+            '#bnsFoldBack{position:absolute;top:0;bottom:0;left:0;width:0;opacity:0;pointer-events:none;background-color:var(--nr-bg,#fffcf4);background-image:linear-gradient(90deg,rgba(0,0,0,.16),rgba(0,0,0,.03) 16%,rgba(255,255,255,.5) 38%,rgba(0,0,0,.02) 62%,rgba(0,0,0,.14) 88%,rgba(0,0,0,.2)),linear-gradient(180deg,rgba(0,0,0,.05),rgba(0,0,0,0) 12%,rgba(0,0,0,0) 86%,rgba(0,0,0,.07));border-radius:18px 0 0 18px / 46% 0 0 46%;box-shadow:-18px 0 32px rgba(0,0,0,.20),inset 14px 0 22px rgba(255,255,255,.18);}',
+            '#bnsFoldShadow{position:absolute;top:0;bottom:0;left:0;width:0;opacity:0;pointer-events:none;background:linear-gradient(90deg,rgba(0,0,0,.30),rgba(0,0,0,.10) 42%,rgba(0,0,0,0));}'
+          ].join('\n');
+
+          var layer, out, backEl, shadowEl;
+          var state = { p: 0, dir: 'next', raf: 0, on: false };
+          var press = { active: false, x0: 0, y0: 0, t0: 0, node: null, idx0: -1 };
+
+          function installStyle() {
+            if (document.getElementById(CSS_ID)) { return; }
+            var s = document.createElement('style');
+            s.id = CSS_ID;
+            s.textContent = CSS_TEXT;
+            (document.head || document.documentElement).appendChild(s);
+          }
+
+          function reader() { return document.getElementById('novelReaderOverlay'); }
+          function ready() {
+            var r = reader();
+            return !!(r && r.classList.contains('open') && !r.classList.contains('is-scroll-mode') && !r.classList.contains('is-loading'));
+          }
+          function width() { var r = reader(); return (r && r.clientWidth) || 393; }
+
+          function ensureLayer() {
+            var ov = document.getElementById('nrTurnOverlay');
+            if (!ov) { return false; }
+            if (!layer || !layer.isConnected) {
+              layer = document.createElement('div');
+              layer.id = 'bnsFold';
+              out = document.createElement('div');
+              out.id = 'bnsFoldOut';
+              backEl = document.createElement('div');
+              backEl.id = 'bnsFoldBack';
+              shadowEl = document.createElement('div');
+              shadowEl.id = 'bnsFoldShadow';
+              layer.appendChild(out);
+              ov.appendChild(layer);
+              ov.appendChild(backEl);
+              ov.appendChild(shadowEl);
+            }
+            return true;
+          }
+
+          function slotX(el) {
+            var m = /translate3d\(\s*(-?[\d.]+)px/.exec(el.style.transform || '');
+            return m ? parseFloat(m[1]) : 0;
+          }
+
+          function currentSlot() {
+            var slots = ['nrSlot0', 'nrSlot1', 'nrSlot2'];
+            for (var i = 0; i < slots.length; i++) {
+              var el = document.getElementById(slots[i]);
+              if (el && Math.abs(slotX(el)) < 2) { return el; }
+            }
+            return document.getElementById('nrSlot1');
+          }
+
+          function pageIndex() {
+            var el = currentSlot();
+            var c = el && el.querySelector('.nr-page-counter');
+            var m = c && /(\d+)\s*\//.exec(c.textContent || '');
+            return m ? parseInt(m[1], 10) : -1;
+          }
+
+          function clonePage(el) {
+            if (!el) { return null; }
+            var c = el.cloneNode(true);
+            c.removeAttribute('id');
+            c.style.transform = 'none';
+            c.style.transition = 'none';
+            Array.prototype.forEach.call(c.querySelectorAll('[id]'), function (e) { e.removeAttribute('id'); });
+            return c;
+          }
+
+          function apply(p) {
+            if (!out || !backEl || !shadowEl) { return; }
+            p = Math.max(0, Math.min(1, p));
+            state.p = p;
+            var w = width();
+            var fold = w * (1 - p);
+            var turned = (w - fold) * 0.62;
+
+            if (state.dir === 'next') {
+              out.style.transform = 'none';
+              out.style.clipPath = p <= 0.002 ? 'none' : 'inset(0px ' + (w - fold).toFixed(1) + 'px 0px 0px)';
+              if (p <= 0.002 || p >= 0.985) {
+                backEl.style.opacity = '0';
+                shadowEl.style.opacity = '0';
+              } else {
+                backEl.style.opacity = '1';
+                backEl.style.width = turned.toFixed(1) + 'px';
+                backEl.style.left = (fold - turned).toFixed(1) + 'px';
+                shadowEl.style.opacity = (Math.sin(Math.PI * p) * 0.62).toFixed(3);
+                shadowEl.style.left = fold.toFixed(1) + 'px';
+                shadowEl.style.width = Math.min(96, w * 0.26).toFixed(1) + 'px';
+              }
+            } else {
+              out.style.clipPath = 'none';
+              out.style.transform = 'translateX(' + ((1 - p) * w).toFixed(1) + 'px)';
+              backEl.style.opacity = '0';
+              if (p <= 0.002 || p >= 0.985) {
+                shadowEl.style.opacity = '0';
+              } else {
+                shadowEl.style.opacity = (Math.sin(Math.PI * p) * 0.55).toFixed(3);
+                shadowEl.style.left = (p * w).toFixed(1) + 'px';
+                shadowEl.style.width = Math.min(96, w * 0.26).toFixed(1) + 'px';
+              }
+            }
+          }
+
+          function play(dir, node) {
+            if (!node || !ensureLayer()) { return; }
+            state.dir = dir;
+            state.on = true;
+            out.innerHTML = '';
+            out.appendChild(node);
+            out.style.clipPath = 'none';
+            out.style.transform = 'none';
+            layer.classList.add('on');
+            apply(0);
+            var from = 0, t0 = performance.now(), dur = 340;
+            cancelAnimationFrame(state.raf);
+            function frame(now) {
+              var t = Math.min(1, (now - t0) / dur);
+              var k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+              apply(from + k);
+              if (t < 1) { state.raf = requestAnimationFrame(frame); }
+              else { finish(); }
+            }
+            state.raf = requestAnimationFrame(frame);
+          }
+
+          function finish() {
+            state.on = false;
+            cancelAnimationFrame(state.raf);
+            if (layer) { layer.classList.remove('on'); }
+            if (out) { out.innerHTML = ''; }
+            if (backEl) { backEl.style.opacity = '0'; }
+            if (shadowEl) { shadowEl.style.opacity = '0'; }
+          }
+
+          function interactive(t) {
+            if (!t || !t.closest) { return false; }
+            return !!t.closest('button, a, input, textarea, select, .nr-hl-popover, .nr-theme-sheet, .nr-note-modal, .nr-sub-backdrop, .nr-full-modal, .nr-toc-modal, .nr-highlight-bar, .nr-pill');
+          }
+
+          function onDown(e) {
+            if (!ready() || interactive(e.target)) { return; }
+            press.active = true;
+            press.x0 = e.clientX;
+            press.y0 = e.clientY;
+            press.t0 = performance.now();
+            press.node = clonePage(currentSlot());
+            press.idx0 = pageIndex();
+          }
+
+          function onUp(e) {
+            if (!press.active) { return; }
+            press.active = false;
+            var dx = Math.abs(e.clientX - press.x0);
+            var dy = Math.abs(e.clientY - press.y0);
+            var dt = performance.now() - press.t0;
+            var node = press.node, idx0 = press.idx0;
+            press.node = null;
+            if (!node || dx > 8 || dy > 8 || dt > 700) { return; }
+            var w = width();
+            var x = e.clientX;
+            if (x > w * 0.34 && x < w * 0.66) { return; }
+            if (state.on) { finish(); }
+            play(x > w / 2 ? 'next' : 'prev', node);
+          }
+
+          installStyle();
+          document.addEventListener('pointerdown', onDown, true);
+          document.addEventListener('pointerup', onUp, true);
+          setInterval(function () { installStyle(); if (!state.on) { ensureLayer(); } }, 900);
+
+          window.__bnsFoldState = function () { return { on: state.on, p: state.p, dir: state.dir }; };
         })();
         """#
     }
