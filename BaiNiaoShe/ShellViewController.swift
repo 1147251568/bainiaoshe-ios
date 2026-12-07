@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import MediaPlayer
 
 final class ShellViewController: UIViewController {
 
@@ -23,13 +24,18 @@ final class ShellViewController: UIViewController {
         }
     }
 
-    /// 播放器是否打开（决定是否允许横屏、是否隐藏系统状态栏）。
+    /// 播放器是否打开（决定是否允许横屏、是否隐藏系统状态栏、是否启用手势）。
     private var isPlayerOpen = false {
         didSet {
             guard isPlayerOpen != oldValue else { return }
             updateStatusBarAndHomeIndicator()
             refreshSupportedOrientations()
-            if !isPlayerOpen {
+            playerPanGesture?.isEnabled = isPlayerOpen
+            webView.scrollView.isScrollEnabled = !isPlayerOpen
+            if isPlayerOpen {
+                view.bringSubviewToFront(gestureHUD)
+            } else {
+                hideGestureHUD(immediately: true)
                 requestOrientation(.portrait)
             }
         }
@@ -46,6 +52,31 @@ final class ShellViewController: UIViewController {
         }
     }
 
+    // MARK: - Player gesture state
+
+    private enum PanMode {
+        case none
+        case brightness
+        case volume
+    }
+
+    private weak var playerPanGesture: UIPanGestureRecognizer?
+    private var panStartPoint: CGPoint?
+    private var panStartValue: CGFloat = 0
+    private var panMode: PanMode = .none
+
+    private let volumeView = MPVolumeView(frame: CGRect(x: -300, y: -300, width: 40, height: 40))
+    private var volumeSlider: UISlider? {
+        volumeView.subviews.compactMap { $0 as? UISlider }.first
+    }
+
+    private let gestureHUD = UIView()
+    private let gestureHUDIcon = UIImageView()
+    private let gestureHUDTrack = UIView()
+    private let gestureHUDFill = UIView()
+    private var gestureHUDFillWidth: NSLayoutConstraint?
+    private var gestureHUDHideWorkItem: DispatchWorkItem?
+
     // MARK: - Lifecycle
 
     override func viewDidLoad() {
@@ -54,6 +85,7 @@ final class ShellViewController: UIViewController {
         installWebView()
         installRefreshControl()
         installErrorView()
+        installPlayerGestures()
         loadHome()
     }
 
@@ -205,6 +237,151 @@ final class ShellViewController: UIViewController {
             retryButton.heightAnchor.constraint(equalToConstant: 46)
         ])
         return container
+    }
+
+    // MARK: - Player gestures (brightness / volume)
+
+    private func installPlayerGestures() {
+        volumeView.alpha = 0.01
+        volumeView.isUserInteractionEnabled = false
+        view.addSubview(volumeView)
+
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePlayerPan(_:)))
+        pan.cancelsTouchesInView = false
+        pan.delegate = self
+        pan.isEnabled = false
+        view.addGestureRecognizer(pan)
+        playerPanGesture = pan
+
+        gestureHUD.translatesAutoresizingMaskIntoConstraints = false
+        gestureHUD.backgroundColor = UIColor.black.withAlphaComponent(0.72)
+        gestureHUD.layer.cornerRadius = 18
+        gestureHUD.alpha = 0
+        gestureHUD.isUserInteractionEnabled = false
+        view.addSubview(gestureHUD)
+
+        gestureHUDIcon.translatesAutoresizingMaskIntoConstraints = false
+        gestureHUDIcon.tintColor = .white
+        gestureHUDIcon.contentMode = .scaleAspectFit
+
+        gestureHUDTrack.translatesAutoresizingMaskIntoConstraints = false
+        gestureHUDTrack.backgroundColor = UIColor.white.withAlphaComponent(0.28)
+        gestureHUDTrack.layer.cornerRadius = 2
+
+        gestureHUDFill.translatesAutoresizingMaskIntoConstraints = false
+        gestureHUDFill.backgroundColor = .white
+        gestureHUDFill.layer.cornerRadius = 2
+        gestureHUDTrack.addSubview(gestureHUDFill)
+
+        gestureHUD.addSubview(gestureHUDIcon)
+        gestureHUD.addSubview(gestureHUDTrack)
+
+        NSLayoutConstraint.activate([
+            gestureHUD.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            gestureHUD.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            gestureHUD.widthAnchor.constraint(equalToConstant: 148),
+            gestureHUD.heightAnchor.constraint(equalToConstant: 84),
+            gestureHUDIcon.centerXAnchor.constraint(equalTo: gestureHUD.centerXAnchor),
+            gestureHUDIcon.topAnchor.constraint(equalTo: gestureHUD.topAnchor, constant: 16),
+            gestureHUDIcon.widthAnchor.constraint(equalToConstant: 26),
+            gestureHUDIcon.heightAnchor.constraint(equalToConstant: 26),
+            gestureHUDTrack.leadingAnchor.constraint(equalTo: gestureHUD.leadingAnchor, constant: 19),
+            gestureHUDTrack.trailingAnchor.constraint(equalTo: gestureHUD.trailingAnchor, constant: -19),
+            gestureHUDTrack.topAnchor.constraint(equalTo: gestureHUDIcon.bottomAnchor, constant: 12),
+            gestureHUDTrack.heightAnchor.constraint(equalToConstant: 4),
+            gestureHUDFill.leadingAnchor.constraint(equalTo: gestureHUDTrack.leadingAnchor),
+            gestureHUDFill.topAnchor.constraint(equalTo: gestureHUDTrack.topAnchor),
+            gestureHUDFill.bottomAnchor.constraint(equalTo: gestureHUDTrack.bottomAnchor)
+        ])
+
+        let fillWidth = gestureHUDFill.widthAnchor.constraint(equalToConstant: 0)
+        fillWidth.isActive = true
+        gestureHUDFillWidth = fillWidth
+    }
+
+    @objc private func handlePlayerPan(_ gesture: UIPanGestureRecognizer) {
+        guard isPlayerOpen else { return }
+        let location = gesture.location(in: view)
+
+        switch gesture.state {
+        case .began:
+            panStartPoint = location
+            panMode = .none
+        case .changed:
+            guard let start = panStartPoint else { return }
+            let dx = location.x - start.x
+            let dy = location.y - start.y
+
+            if panMode == .none {
+                guard abs(dy) > 8 || abs(dx) > 8 else { return }
+                guard abs(dy) > abs(dx) * 1.2 else {
+                    gesture.state = .cancelled
+                    return
+                }
+                let isLeftSide = start.x < view.bounds.width / 2
+                panMode = isLeftSide ? .brightness : .volume
+                if panMode == .brightness {
+                    panStartValue = UIScreen.main.brightness
+                    gestureHUDIcon.image = UIImage(systemName: "sun.max.fill")
+                } else {
+                    panStartValue = CGFloat(volumeSlider?.value ?? 0)
+                    gestureHUDIcon.image = UIImage(systemName: "speaker.wave.2.fill")
+                }
+                showGestureHUD()
+            }
+
+            let delta = -dy / max(1, view.bounds.height * 0.6)
+            let value = min(1, max(0, panStartValue + delta))
+            if panMode == .brightness {
+                UIScreen.main.brightness = value
+            } else {
+                volumeSlider?.value = Float(value)
+            }
+            updateGestureHUD(value: value)
+        case .ended, .cancelled, .failed:
+            if panMode != .none {
+                scheduleHideGestureHUD()
+            }
+            panStartPoint = nil
+            panMode = .none
+        default:
+            break
+        }
+    }
+
+    private func showGestureHUD() {
+        gestureHUDHideWorkItem?.cancel()
+        view.bringSubviewToFront(gestureHUD)
+        UIView.animate(withDuration: 0.12) {
+            self.gestureHUD.alpha = 1
+        }
+    }
+
+    private func updateGestureHUD(value: CGFloat) {
+        let trackWidth = max(1, gestureHUDTrack.bounds.width)
+        gestureHUDFillWidth?.constant = trackWidth * value
+        gestureHUD.alpha = 1
+    }
+
+    private func scheduleHideGestureHUD() {
+        gestureHUDHideWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.hideGestureHUD(immediately: false)
+        }
+        gestureHUDHideWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: item)
+    }
+
+    private func hideGestureHUD(immediately: Bool) {
+        gestureHUDHideWorkItem?.cancel()
+        if immediately {
+            gestureHUD.alpha = 0
+            gestureHUDFillWidth?.constant = 0
+            return
+        }
+        UIView.animate(withDuration: 0.2) {
+            self.gestureHUD.alpha = 0
+        }
     }
 
     // MARK: - Orientation
@@ -422,6 +599,23 @@ final class ShellViewController: UIViewController {
     """#
 }
 
+// MARK: - UIGestureRecognizerDelegate
+
+extension ShellViewController: UIGestureRecognizerDelegate {
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === playerPanGesture else { return true }
+        guard isPlayerOpen else { return false }
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+        let velocity = pan.velocity(in: view)
+        return abs(velocity.y) > abs(velocity.x)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === playerPanGesture || otherGestureRecognizer === playerPanGesture
+    }
+}
+
 // MARK: - WKScriptMessageHandler
 
 extension ShellViewController: WKScriptMessageHandler {
@@ -521,7 +715,7 @@ extension ShellViewController: WKUIDelegate {
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
-        for navigationAction: WKNavigationAction,
+        forNavigationAction navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         guard let url = navigationAction.request.url else { return nil }
