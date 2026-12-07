@@ -52,7 +52,8 @@ jobs:
           APP="build/Build/Products/Release-iphoneos/BaiNiaoShe.app"
           ls -la "$APP"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
-          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :UISupportedInterfaceOrientations" "$APP/Info.plist"
           rm -rf Payload BaiNiaoShe.ipa
           mkdir Payload
           cp -R "$APP" Payload/BaiNiaoShe.app
@@ -71,11 +72,12 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: 白鸟社 1.0.0 · 未签名 IPA
+          tag_name: v1.0.1
+          name: 白鸟社 1.0.1 · 未签名 IPA
           body: |
             白鸟社 iOS 客户端（WKWebView 封装，未签名）。
 
+            - 1.0.1：锁定竖屏，修复播放器“横屏全屏”被系统旋转干扰的问题
             - 最低系统版本：iOS 15.4
             - 安装方式：Sideloadly / AltStore / TrollStore 等自签工具
           files: BaiNiaoShe.ipa

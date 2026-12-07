@@ -38,8 +38,9 @@ final class ShellViewController: UIViewController {
         isDarkTheme ? .lightContent : .darkContent
     }
 
+    /// 站点按竖屏视口设计播放器的“横屏全屏”（CSS 旋转），必须锁定竖屏。
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
+        .portrait
     }
 
     // MARK: - Setup
@@ -49,6 +50,7 @@ final class ShellViewController: UIViewController {
         configuration.websiteDataStore = .default()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        configuration.preferences.isElementFullscreenEnabled = true
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
 
@@ -249,9 +251,9 @@ final class ShellViewController: UIViewController {
 
       window.__BAINIAO_IOS_SHELL__ = true;
 
-      function post(dark) {
+      function post(payload) {
         try {
-          window.webkit.messageHandlers.jmsBridge.postMessage({ type: 'bar', dark: !!dark });
+          window.webkit.messageHandlers.jmsBridge.postMessage(payload);
         } catch (e) {}
       }
 
@@ -268,7 +270,7 @@ final class ShellViewController: UIViewController {
       }
 
       function sync() {
-        post(isBarDark());
+        post({ type: 'bar', dark: isBarDark() });
       }
 
       window.syncIosStatusBar = sync;
