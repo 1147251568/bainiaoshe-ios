@@ -1,6 +1,6 @@
 name: Build IPA
 
-# retry: macos hosted runner capacity (3)
+# retry: macos hosted runner capacity (4)
 concurrency:
   group: build-main
   cancel-in-progress: true
