@@ -1,8 +1,13 @@
 import Foundation
 import WebKit
 
-/// 阅读器体验补丁：灵动岛/刘海安全区适配（小说顶栏 & 漫画阅读器）+ 沉浸式全屏 + 漫画状态栏配色。
-/// 全部靠注入 CSS/JS 完成，不改站点源码；在站点自身布局之上做增量偏移。
+/// 阅读器体验补丁：真全屏（隐藏状态栏后的顶部空条修复）+ 漫画阅读状态栏配色。
+/// 全部靠注入 CSS/JS 完成，不改站点源码。
+///
+/// 站点给阅读器浮层加了 13.9px 的 border-top（模拟状态栏占位），并把浮层 top 设成
+/// --overlay-top（去掉 --sys-top 后仍是 11.5px 左右），于是隐藏状态栏后屏幕顶上仍会剩下
+/// 一条浅色空条。这里在阅读态（html.bns-r-open）下把浮层贴到 0、border 归零，
+/// 只按灵动岛高度（--bns-island）留必要的顶栏内边距。
 extension ShellViewController {
 
     static func installReaderExtras(on controller: WKUserContentController) {
@@ -23,20 +28,22 @@ extension ShellViewController {
           window.__bnsLayoutInit = true;
 
           var CSS_ID = 'bns-layout-style';
-          // 站点把阅读器顶部内边距写死成 42px（iPhone X 时代的状态栏高度），
-          // 这里用 env(safe-area-inset-top) 求差值，把顶栏/正文整体压到灵动岛下方。
           var CSS_TEXT = [
             'html.is-real-phone{--bns-extra:max(0px, calc(env(safe-area-inset-top, 42px) - 42px));}',
-            'html.is-real-phone .nr-top-bar,html.is-real-phone .nr-leaf-top{height:calc(64px + var(--bns-extra)) !important;padding-top:calc(42px + var(--bns-extra)) !important;}',
-            'html.is-real-phone #mangaReaderOverlay.open{top:0 !important;bottom:0 !important;height:auto !important;}',
-            'html.is-real-phone #mangaReaderOverlay .mreader-top-hud{top:calc(41px + var(--bns-extra)) !important;}',
-            'html.is-real-phone #mangaReaderOverlay .mreader-page-badge{top:calc(103px + var(--bns-extra)) !important;}',
-            'html.is-real-phone #mangaReaderOverlay .mreader-aa-popover{top:calc(41px + var(--bns-extra)) !important;}',
-            'html.is-real-phone #mangaReaderOverlay .mreader-modal-header{padding-top:calc(41px + var(--bns-extra)) !important;}',
-            'html.is-real-phone #mangaReaderOverlay .mreader-modal-close-circle{top:calc(42px + var(--bns-extra)) !important;}',
-            'html.is-real-phone #mangaReaderOverlay .mreader-modal-body{padding-top:calc(109px + var(--bns-extra)) !important;}',
-            'html.is-real-phone #mangaReaderOverlay .mreader-stage.mode-paged .mreader-page-card{padding-top:calc(33px + var(--bns-extra)) !important;}',
-            'html.is-real-phone #mangaReaderOverlay .mreader-stage:not(.mode-paged){padding-top:calc(33px + var(--bns-extra)) !important;}'
+            'html.bns-r-open{--bns-island:max(47px, env(safe-area-inset-top, 47px));}',
+            'html.bns-r-open .novel-reader-overlay{top:0px !important;height:100vh !important;border-top-width:0px !important;}',
+            'html.bns-r-open .nr-top-bar,html.bns-r-open .nr-leaf-top{height:calc(var(--bns-island) + 8px) !important;padding-top:var(--bns-island) !important;}',
+            'html.bns-r-open #nrCloseBtn{top:calc(var(--bns-island) / 2 - 22px) !important;}',
+            'html.bns-r-open #mangaReaderOverlay{top:0px !important;bottom:0px !important;height:auto !important;border-top-width:0px !important;}',
+            'html.bns-r-open #mangaReaderOverlay .mreader-stage{padding-top:0px !important;}',
+            'html.bns-r-open #mangaReaderOverlay .mreader-stage.mode-paged .mreader-page-card{padding-top:0px !important;}',
+            'html.bns-r-open #mangaReaderOverlay .mreader-brightness-veil{top:0px !important;bottom:0px !important;}',
+            'html.bns-r-open #mangaReaderOverlay .mreader-top-hud{top:calc(var(--bns-island) + 4px) !important;}',
+            'html.bns-r-open #mangaReaderOverlay .mreader-page-badge{top:calc(var(--bns-island) + 52px) !important;}',
+            'html.bns-r-open #mangaReaderOverlay .mreader-aa-popover{top:calc(var(--bns-island) + 4px) !important;}',
+            'html.bns-r-open #mangaReaderOverlay .mreader-modal-header{padding-top:calc(var(--bns-island) + 6px) !important;}',
+            'html.bns-r-open #mangaReaderOverlay .mreader-modal-close-circle{top:calc(var(--bns-island) + 4px) !important;}',
+            'html.bns-r-open #mangaReaderOverlay .mreader-modal-body{padding-top:calc(var(--bns-island) + 66px) !important;}'
           ].join('\n');
 
           function injectStyle() {
@@ -45,24 +52,6 @@ extension ShellViewController {
             s.id = CSS_ID;
             s.textContent = CSS_TEXT;
             (document.head || document.documentElement).appendChild(s);
-          }
-
-          // 个别 WKWebView 里 env(safe-area-inset-top) 会返回 0，按屏幕高度兜底（852/874/932/956 都是 59pt 灵动岛机型）。
-          function safeExtraPx() {
-            var probe = document.createElement('div');
-            probe.style.cssText = 'position:absolute;left:-9999px;top:0;width:1px;height:var(--bns-extra,0px);pointer-events:none;';
-            document.documentElement.appendChild(probe);
-            var px = probe.getBoundingClientRect().height;
-            probe.parentNode.removeChild(probe);
-            return px || 0;
-          }
-
-          function ensureExtra() {
-            if (safeExtraPx() > 0.5) { return; }
-            var h = Math.max(window.screen ? screen.height : 0, window.innerHeight || 0);
-            if (h === 852 || h === 874 || h === 932 || h === 956) {
-              document.documentElement.style.setProperty('--bns-extra', '17px');
-            }
           }
 
           function mangaOpen() {
@@ -89,7 +78,7 @@ extension ShellViewController {
           }
 
           // 状态栏一隐藏，个别机型 env(safe-area-inset-top) 会掉成 0，页面整体上移；
-          // 阅读时把隐藏前的 --sys-top 固定住，保证阅读器布局不跳。
+          // 阅读时把隐藏前的 --sys-top 固定住，退出时还原，避免布局跳动。
           function pinSysTop(on) {
             var root = document.documentElement;
             if (on) {
@@ -123,8 +112,8 @@ extension ShellViewController {
 
           function tick() {
             injectStyle();
-            ensureExtra();
             var mode = readerMode();
+            document.documentElement.classList.toggle('bns-r-open', mode !== 'none');
             reportReader(mode);
             pinSysTop(mode !== 'none');
             var open = mangaOpen();
