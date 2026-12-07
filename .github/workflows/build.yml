@@ -1,6 +1,6 @@
 name: Build IPA
 
-# retry: macos hosted runner capacity (2)
+# retry: macos hosted runner capacity (3)
 concurrency:
   group: build-main
   cancel-in-progress: true
@@ -115,12 +115,13 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.20
-          name: 白鸟社 1.0.20 · 未签名 IPA
+          tag_name: v1.0.21
+          name: 白鸟社 1.0.21 · 未签名 IPA
           body: |
             白鸟社 iOS 客户端（WKWebView 封装，未签名）。
 
-            - 1.0.20：详情页改成真正的整屏铺满（含左右两侧与圆角）；阅读器左下角临时加了 fold 诊断小字，用来定位翻页动画为什么没触发
+            - 1.0.21：翻页动画改成「检测到换页就播」——按下先冻结上一页，页面一变就卷过去，不再依赖点按坐标和触摸事件时序
+            - 1.0.20：详情页改成真正的整屏铺满（含左右两侧与圆角）
             - 1.0.19：详情页上方的灰带用作品主色填满；仿真翻页补上 iOS 触摸事件这条路（站点会拦 touchstart）
             - 1.0.18：漫画/小说详情页等阅读器之外的页面，顶部那条白线也去掉了（同一条站点 PWA 取色条，全局隐藏）
             - 1.0.17：站点新版阅读器换成三页滑移且没有过渡动画，壳里补回仿真折页动画（点按翻页时旧页卷走、露出新页）

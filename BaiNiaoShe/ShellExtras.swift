@@ -242,7 +242,8 @@ extension ShellViewController {
         """#
     }
 
-    /// 阅读器折页动画：监听左右点按翻页，用旧页快照做一次卷页覆盖，补回仿真翻书手感。
+    /// 阅读器折页动画：站点换页是瞬切（transition:all 0s），这里在「页面文本发生变化」的那一刻
+    /// 用上一页快照做一次卷页覆盖。不依赖点按坐标、不依赖事件顺序：只轮询可见页文本。
     static var readerFoldScript: String {
         #"""
         (function () {
@@ -251,8 +252,8 @@ extension ShellViewController {
 
           var CSS_ID = 'bns-fold-style';
           var CSS_TEXT = [
-            '#bnsFold{position:absolute;inset:0;z-index:45;pointer-events:none;overflow:hidden;display:none;}',
-            '#bnsFold.on{display:block;}',
+            '#bnsFold{position:absolute;inset:0;z-index:45;pointer-events:none;overflow:hidden;display:block;visibility:hidden;}',
+            '#bnsFold.on{visibility:visible;}',
             '#bnsFoldOut{position:absolute;inset:0;overflow:hidden;will-change:clip-path,transform;}',
             '#bnsFoldOut>.nr-turn-top-leaf{position:absolute !important;inset:0 !important;transform:none !important;transition:none !important;}',
             '#bnsFoldOut .nr-page-counter{display:none !important;}',
@@ -262,12 +263,14 @@ extension ShellViewController {
 
           var layer, out, backEl, shadowEl;
           var state = { p: 0, dir: 'next', raf: 0, on: false };
-          var dbgStat = { down: 0, up: 0, play: 0, ov: 0, lay: 0 };
+          var dbg = { turns: 0, play: 0, snap: 0 };
           var dbgEl = null;
+          var snap = null, snapAt = 0;
+          var lastSig = '', lastPct = NaN, lastX = -1, lastXT = 0;
+          var armed = false, armedAt = 0;
 
           function dbgShow() {
-            var r = reader();
-            var on = !!(r && r.classList.contains('open') && window.__bnsFoldDebug !== false);
+            var on = !!(reader() && reader().classList.contains('open') && window.__bnsFoldDebug !== false);
             if (!on) { if (dbgEl) { dbgEl.style.display = 'none'; } return; }
             if (!dbgEl || !dbgEl.isConnected) {
               dbgEl = document.createElement('div');
@@ -276,14 +279,7 @@ extension ShellViewController {
               document.body.appendChild(dbgEl);
             }
             dbgEl.style.display = 'block';
-            dbgEl.textContent = 'fold rdy:' + (ready() ? 1 : 0) + ' ov:' + dbgStat.ov + ' lay:' + dbgStat.lay + ' d:' + dbgStat.down + ' u:' + dbgStat.up + ' p:' + dbgStat.play + ' on:' + (state.on ? 1 : 0);
-          }
-          var press = { active: false, x0: 0, y0: 0, t0: 0, node: null, idx0: -1 };
-
-          function pressPoint(e) {
-            var t = e.touches && e.touches[0];
-            if (!t && e.changedTouches) { t = e.changedTouches[0]; }
-            return t || e;
+            dbgEl.textContent = 'fold rdy:' + (ready() ? 1 : 0) + ' p:' + dbg.play + ' ch:' + dbg.turns + ' on:' + (state.on ? 1 : 0);
           }
 
           function installStyle() {
@@ -300,6 +296,41 @@ extension ShellViewController {
             return !!(r && r.classList.contains('open') && !r.classList.contains('is-scroll-mode') && !r.classList.contains('is-loading'));
           }
           function width() { var r = reader(); return (r && r.clientWidth) || 393; }
+
+          function slotX(el) {
+            var tr = el.style.transform || '';
+            var m = /translate3d\(\s*(-?[\d.]+)px/.exec(tr) || /translateX\(\s*(-?[\d.]+)px/.exec(tr);
+            return m ? parseFloat(m[1]) : 0;
+          }
+
+          function currentSlot() {
+            var ids = ['nrSlot0', 'nrSlot1', 'nrSlot2'];
+            for (var i = 0; i < ids.length; i++) {
+              var el = document.getElementById(ids[i]);
+              if (el && Math.abs(slotX(el)) < 2) { return el; }
+            }
+            var any = document.querySelector('#nrTurnOverlay .nr-turn-top-leaf');
+            return any;
+          }
+
+          // 换页指纹：正文字 + 页码/百分比。任一变化都说明换页了。
+          function pageText() {
+            var el = currentSlot();
+            var s = el && el.querySelector('.nr-page-sheet');
+            var t = s ? s.textContent.trim().slice(0, 160) : '';
+            if (!t) { return ''; }
+            var c = (el && el.querySelector('.nr-page-counter')) || document.querySelector('.nr-page-counter');
+            return t + '#' + (c ? c.textContent.trim() : '');
+          }
+
+          function pct() {
+            var el = currentSlot();
+            var c = el && el.querySelector('.nr-page-counter');
+            var m = c && /([\d.]+)\s*%/.exec(c.textContent || '');
+            if (m) { return parseFloat(m[1]); }
+            var p = c && /(\d+)\s*\/\s*(\d+)/.exec(c.textContent || '');
+            return p ? parseInt(p[1], 10) : NaN;
+          }
 
           function ensureLayer() {
             var ov = document.getElementById('nrTurnOverlay') || reader();
@@ -321,27 +352,6 @@ extension ShellViewController {
             return true;
           }
 
-          function slotX(el) {
-            var m = /translate3d\(\s*(-?[\d.]+)px/.exec(el.style.transform || '');
-            return m ? parseFloat(m[1]) : 0;
-          }
-
-          function currentSlot() {
-            var slots = ['nrSlot0', 'nrSlot1', 'nrSlot2'];
-            for (var i = 0; i < slots.length; i++) {
-              var el = document.getElementById(slots[i]);
-              if (el && Math.abs(slotX(el)) < 2) { return el; }
-            }
-            return document.getElementById('nrSlot1');
-          }
-
-          function pageIndex() {
-            var el = currentSlot();
-            var c = el && el.querySelector('.nr-page-counter');
-            var m = c && /(\d+)\s*\//.exec(c.textContent || '');
-            return m ? parseInt(m[1], 10) : -1;
-          }
-
           function clonePage(el) {
             if (!el) { return null; }
             var c = el.cloneNode(true);
@@ -350,6 +360,21 @@ extension ShellViewController {
             c.style.transition = 'none';
             Array.prototype.forEach.call(c.querySelectorAll('[id]'), function (e) { e.removeAttribute('id'); });
             return c;
+          }
+
+          // 快照提前挂进隐藏层：换页瞬间只切 visibility 就开始播，避免插入大 DOM 造成起手卡顿。
+          function takeSnap() {
+            if (!ready() || state.on) { return; }
+            var n = clonePage(currentSlot());
+            if (!n || !ensureLayer()) { return; }
+            snap = n;
+            out.replaceChildren(n);
+            out.style.clipPath = 'none';
+            out.style.transform = 'none';
+            if (backEl) { backEl.style.opacity = '0'; }
+            if (shadowEl) { shadowEl.style.opacity = '0'; }
+            snapAt = performance.now();
+            dbg.snap++;
           }
 
           function apply(p) {
@@ -390,11 +415,10 @@ extension ShellViewController {
 
           function play(dir, node) {
             if (!node || !ensureLayer()) { return; }
-            dbgStat.play++;
+            dbg.play++;
             state.dir = dir;
             state.on = true;
-            out.innerHTML = '';
-            out.appendChild(node);
+            if (out.firstChild !== node) { out.replaceChildren(node); }
             out.style.clipPath = 'none';
             out.style.transform = 'none';
             layer.classList.add('on');
@@ -413,63 +437,114 @@ extension ShellViewController {
 
           function finish() {
             state.on = false;
+            snap = null;
+            snapAt = 0;
             cancelAnimationFrame(state.raf);
             if (layer) { layer.classList.remove('on'); }
-            if (out) { out.innerHTML = ''; }
+            if (out) { out.style.clipPath = 'none'; out.style.transform = 'none'; }
             if (backEl) { backEl.style.opacity = '0'; }
             if (shadowEl) { shadowEl.style.opacity = '0'; }
           }
 
-          function interactive(t) {
-            if (!t || !t.closest) { return false; }
-            return !!t.closest('button, a, input, textarea, select, .nr-hl-popover, .nr-theme-sheet, .nr-note-modal, .nr-sub-backdrop, .nr-full-modal, .nr-toc-modal, .nr-highlight-bar, .nr-pill');
+          // 按下就先把上一页冻结在屏幕上，站点换页的瞬间再开始卷，避免先闪一下新页。
+          function arm() {
+            if (armed || state.on || !ready() || !snap || !ensureLayer()) { return; }
+            out.style.clipPath = 'none';
+            out.style.transform = 'none';
+            if (backEl) { backEl.style.opacity = '0'; }
+            if (shadowEl) { shadowEl.style.opacity = '0'; }
+            layer.classList.add('on');
+            armed = true;
+            armedAt = performance.now();
           }
 
-          function startPress(x, y, target) {
-            dbgStat.down++;
-            if (press.active) { return; }
-            if (!ready() || interactive(target)) { return; }
-            press.active = true;
-            press.x0 = x;
-            press.y0 = y;
-            press.t0 = performance.now();
-            press.node = clonePage(currentSlot());
-            press.idx0 = pageIndex();
+          function disarm() {
+            if (!armed) { return; }
+            armed = false;
+            if (!state.on && layer) { layer.classList.remove('on'); }
           }
 
-          function endPress(x, y) {
-            dbgStat.up++;
-            if (!press.active) { return; }
-            press.active = false;
-            var dx = Math.abs(x - press.x0);
-            var dy = Math.abs(y - press.y0);
-            var dt = performance.now() - press.t0;
-            var node = press.node;
-            press.node = null;
-            if (!node || dx > 16 || dy > 16 || dt > 900) { return; }
-            var w = width();
-            if (x > w * 0.34 && x < w * 0.66) { return; }
+          function playTurn() {
+            var node = snap;
+            snap = null;
+            if (!node) { takeSnap(); return; }
+            var np = pct();
+            var dir;
+            if (!isNaN(np) && !isNaN(lastPct) && np !== lastPct) {
+              dir = np > lastPct ? 'next' : 'prev';
+            } else if (lastX >= 0 && performance.now() - lastXT < 2500) {
+              dir = lastX > width() / 2 ? 'next' : 'prev';
+            } else {
+              dir = 'next';
+            }
+            lastPct = np;
+            armed = false;
             if (state.on) { finish(); }
-            play(x > w / 2 ? 'next' : 'prev', node);
+            play(dir, node);
           }
 
-          installStyle();
-          // 站点在 touchstart 里 preventDefault 时，iOS 可能不再派发 pointerup，
-          // 所以 pointer 与 touch 两套都挂，靠 press.active 去重。
-          document.addEventListener('pointerdown', function (e) { startPress(e.clientX, e.clientY, e.target); }, true);
-          document.addEventListener('pointerup', function (e) { endPress(e.clientX, e.clientY); }, true);
-          document.addEventListener('touchstart', function (e) { var t = pressPoint(e); startPress(t.clientX, t.clientY, e.target); }, { capture: true, passive: true });
-          document.addEventListener('touchend', function (e) { var t = pressPoint(e); endPress(t.clientX, t.clientY); }, { capture: true, passive: true });
-          document.addEventListener('pointercancel', function () {
-            setTimeout(function () { press.active = false; press.node = null; }, 1200);
-          }, true);
-          setInterval(function () {
-            installStyle();
-            if (!state.on) { dbgStat.lay = ensureLayer() ? 1 : 0; }
-            dbgShow();
-          }, 900);
+          var mo = null;
+          function observe() {
+            if (mo) { return; }
+            var ov = document.getElementById('nrTurnOverlay');
+            if (!ov) { return; }
+            mo = new MutationObserver(function () { setTimeout(poll, 16); });
+            mo.observe(ov, { childList: true, subtree: true, characterData: true });
+          }
 
-          window.__bnsFoldState = function () { return { on: state.on, p: state.p, dir: state.dir, dbg: dbgStat }; };
+          function poll() {
+            installStyle();
+            observe();
+            if (!ready()) {
+              lastSig = '';
+              snap = null;
+              armed = false;
+              state.on = false;
+              cancelAnimationFrame(state.raf);
+              if (layer) { layer.classList.remove('on'); }
+              dbgShow();
+              return;
+            }
+            var t = pageText();
+            if (!lastSig) {
+              if (t) {
+                lastSig = t;
+                lastPct = pct();
+                if (!snap) { takeSnap(); }
+              }
+              dbgShow();
+              return;
+            }
+            if (t && t !== lastSig) {
+              dbg.turns++;
+              lastSig = t;
+              playTurn();
+            } else if (armed && performance.now() - armedAt > 500) {
+              disarm();
+            } else if (!armed && !state.on && performance.now() - snapAt > 1500) {
+              takeSnap();
+            }
+            dbgShow();
+          }
+
+          // 只用来判断翻页方向，不参与触发。
+          function pressAt(x) {
+            lastX = x;
+            lastXT = performance.now();
+            var w = width();
+            if (x < w * 0.32 || x > w * 0.68) { arm(); }
+          }
+
+          document.addEventListener('pointerdown', function (e) { pressAt(e.clientX); }, true);
+          document.addEventListener('touchstart', function (e) {
+            var t = e.touches && e.touches[0];
+            if (t) { pressAt(t.clientX); }
+          }, { capture: true, passive: true });
+
+          setTimeout(poll, 200);
+          setInterval(poll, 60);
+
+          window.__bnsFoldState = function () { return { on: state.on, p: state.p, dir: state.dir, dbg: dbg }; };
         })();
         """#
     }
