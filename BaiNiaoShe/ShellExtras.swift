@@ -5,8 +5,11 @@ import WebKit
 /// 全部靠注入 CSS/JS 完成，不改站点源码。
 ///
 /// 站点给阅读器浮层加了 13.9px 的 border-top（模拟状态栏占位），并把浮层 top 设成
-/// --overlay-top（隐藏状态栏后仍会剩几到十几 pt）。1.0.12 用 CSS 归零，但仍有机型
-/// 残留一条浅色细边，所以 1.0.13 再做一层 JS 硬修正：
+/// --overlay-top（隐藏状态栏后仍会剩几到十几 pt）；另外还有一条 PWA 取色条
+/// `#pwa-safepill / #pwa-barsample`（height:6px、fixed、z-index:2147483647），
+/// 站点用 `:has(#novelReaderOverlay.open) … { background:#fefcf5 }` 把它刷成米色，
+/// 压在浮层最上层——这才是那条怎么都去不掉的浅色横条。
+/// 1.0.14 起阅读态直接隐藏取色条，同时保留浮层贴顶的 CSS + JS 硬修正：
 ///   1) 直接给浮层写 inline !important 的 top:0 / border-top-width:0；
 ///   2) 量出浮层离屏幕顶还剩多少，用负 margin-top 顶上去；
 ///   3) 把 html/body 背景临时改成阅读器底色，任何残余缝隙都不会露出页面底色。
@@ -46,7 +49,8 @@ extension ShellViewController {
             'html.bns-r-open #mangaReaderOverlay .mreader-aa-popover{top:calc(var(--bns-island) + 4px) !important;}',
             'html.bns-r-open #mangaReaderOverlay .mreader-modal-header{padding-top:calc(var(--bns-island) + 6px) !important;}',
             'html.bns-r-open #mangaReaderOverlay .mreader-modal-close-circle{top:calc(var(--bns-island) + 4px) !important;}',
-            'html.bns-r-open #mangaReaderOverlay .mreader-modal-body{padding-top:calc(var(--bns-island) + 66px) !important;}'
+            'html.bns-r-open #mangaReaderOverlay .mreader-modal-body{padding-top:calc(var(--bns-island) + 66px) !important;}',
+            'html.bns-r-open :is(#pwa-barsample,#pwa-safepill,#pwa-botpill,#pwa-pocket-veil){display:none !important;}'
           ].join('\n');
 
           function injectStyle() {
