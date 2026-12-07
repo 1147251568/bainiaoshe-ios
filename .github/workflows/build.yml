@@ -106,11 +106,12 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.14
-          name: 白鸟社 1.0.14 · 未签名 IPA
+          tag_name: v1.0.15
+          name: 白鸟社 1.0.15 · 未签名 IPA
           body: |
             白鸟社 iOS 客户端（WKWebView 封装，未签名）。
 
+            - 1.0.15：关闭按钮下移，离屏幕顶部留出与灵动岛齐平的呼吸位置
             - 1.0.14：找到真凶——站点 PWA 取色条 #pwa-safepill/#pwa-barsample（6px 固定条、z-index 最高、阅读时被刷成米色）压在浮层上方，阅读态隐藏它，顶部彻底无条
             - 1.0.13：阅读器贴顶硬修正（inline 强制 top:0 + 负 margin 顶齐 + 页面底色同色）
             - 1.0.12：修掉隐藏状态栏后阅读器顶部残留的浅色空条，小说/漫画铺满全屏
