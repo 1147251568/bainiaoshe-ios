@@ -13,6 +13,7 @@ import WebKit
 ///   1) 直接给浮层写 inline !important 的 top:0 / border-top-width:0；
 ///   2) 量出浮层离屏幕顶还剩多少，用负 margin-top 顶上去；
 ///   3) 把 html/body 背景临时改成阅读器底色，任何残余缝隙都不会露出页面底色。
+/// 1.0.18 起改成全局隐藏：详情页、弹层压暗时同一条白条也会露出来。
 extension ShellViewController {
 
     static func installReaderExtras(on controller: WKUserContentController) {
@@ -59,7 +60,8 @@ extension ShellViewController {
             'html.bns-r-open #mangaReaderOverlay .mreader-modal-header{padding-top:calc(var(--bns-island) + 6px) !important;}',
             'html.bns-r-open #mangaReaderOverlay .mreader-modal-close-circle{top:calc(var(--bns-island) + 4px) !important;}',
             'html.bns-r-open #mangaReaderOverlay .mreader-modal-body{padding-top:calc(var(--bns-island) + 66px) !important;}',
-            'html.bns-r-open :is(#pwa-barsample,#pwa-safepill,#pwa-botpill,#pwa-pocket-veil){display:none !important;}'
+            'html.bns-r-open :is(#pwa-barsample,#pwa-safepill,#pwa-botpill,#pwa-pocket-veil){display:none !important;}',
+            ':is(#pwa-safepill,#pwa-safepill-dim,#pwa-barsample,#pwa-botpill,#pwa-pocket-veil){display:none !important;}'
           ].join('\n');
 
           function injectStyle() {
