@@ -71,12 +71,13 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.6
-          name: 白鸟社 1.0.6 · 未签名 IPA
+          tag_name: v1.0.7
+          name: 白鸟社 1.0.7 · 未签名 IPA
           body: |
             白鸟社 iOS 客户端（WKWebView 封装，未签名）。
 
-            - 1.0.6：播放器左侧上下滑调亮度、右侧上下滑调音量，中间显示 HUD
+            - 1.0.7：轻小说阅读器改为仿真翻页（前翻书页卷起 + 阴影，回翻整页滑回），拖动跟手
+            - 1.0.6：播放器左侧上下滑调亮度、右侧上下滑调音量
             - 1.0.5：播放器打开时允许真横屏，点全屏自动转横屏
             - 最低系统版本：iOS 15.4
             - 安装方式：Sideloadly / AltStore / TrollStore 等自签工具

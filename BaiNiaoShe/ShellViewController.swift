@@ -136,6 +136,13 @@ final class ShellViewController: UIViewController {
                 forMainFrameOnly: true
             )
         )
+        controller.addUserScript(
+            WKUserScript(
+                source: Self.readerTurnScript,
+                injectionTime: .atDocumentEnd,
+                forMainFrameOnly: true
+            )
+        )
         controller.add(self, name: Site.bridgeName)
         configuration.userContentController = controller
 
@@ -502,6 +509,268 @@ final class ShellViewController: UIViewController {
           setInterval(inject, 2000);
         })();
         """
+    }
+
+    /// 轻小说阅读器：仿真翻页（前翻书页卷起、回翻整页滑回）。
+    private static var readerTurnScript: String {
+        #"""
+        (function () {
+          if (window.__bnsCurlInit) { return; }
+          window.__bnsCurlInit = true;
+
+          var CSS_ID = 'bns-curl-style';
+          var CSS_TEXT = [
+            '#nrTurnOverlay #nrTurnUnderVeil{display:none !important;}',
+            '#nrTurnOverlay.bns-curl-ready #nrTurnTopLeaf{transform:none !important;}',
+            '#bnsCurlSheet{position:absolute;inset:0;overflow:hidden;pointer-events:none;will-change:clip-path,transform;}',
+            '#bnsCurlBack{position:absolute;top:0;bottom:0;left:100%;width:0;opacity:0;pointer-events:none;background-color:var(--nr-bg,#fffcf4);background-image:linear-gradient(90deg,rgba(0,0,0,.16),rgba(0,0,0,.03) 16%,rgba(255,255,255,.5) 38%,rgba(0,0,0,.02) 62%,rgba(0,0,0,.14) 88%,rgba(0,0,0,.2)),linear-gradient(180deg,rgba(0,0,0,.05),rgba(0,0,0,0) 12%,rgba(0,0,0,0) 86%,rgba(0,0,0,.07));border-radius:18px 0 0 18px / 46% 0 0 46%;box-shadow:-18px 0 32px rgba(0,0,0,.20),inset 14px 0 22px rgba(255,255,255,.18);}',
+            '#bnsCurlShadow{position:absolute;top:0;bottom:0;left:0;width:0;opacity:0;pointer-events:none;background:linear-gradient(90deg,rgba(0,0,0,.30),rgba(0,0,0,.10) 42%,rgba(0,0,0,0));}'
+          ].join('\n');
+
+          function installStyle() {
+            if (document.getElementById(CSS_ID)) { return; }
+            var s = document.createElement('style');
+            s.id = CSS_ID;
+            s.textContent = CSS_TEXT;
+            (document.head || document.documentElement).appendChild(s);
+          }
+
+          var overlay = null;
+          var leaf = null;
+          var wrap = null;
+          var backEl = null;
+          var shadowEl = null;
+          var observer = null;
+          var lastOverlay = null;
+          var wasActive = false;
+
+          var state = { p: 0, dir: 'next', raf: 0, animating: false };
+          var drag = { active: false, dir: null, x0: 0, y0: 0, dx: 0 };
+
+          function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+          function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
+          function easeInOutCubic(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+
+          function overlayWidth() {
+            if (overlay) {
+              var rect = overlay.getBoundingClientRect();
+              if (rect && rect.width > 0) { return rect.width; }
+            }
+            return 390;
+          }
+
+          function applyProgress(p) {
+            if (!wrap || !backEl || !shadowEl) { return; }
+            p = clamp(p, 0, 1);
+            state.p = p;
+            var width = overlayWidth();
+            var fold = width * (1 - p);
+            var turned = (width - fold) * 0.62;
+
+            if (p <= 0.002) {
+              wrap.style.clipPath = 'none';
+              wrap.style.transform = 'none';
+              backEl.style.opacity = '0';
+              shadowEl.style.opacity = '0';
+              return;
+            }
+
+            if (state.dir !== 'next') {
+              // 回退：整页从左侧滑回，书页边缘投影落在旧页上
+              wrap.style.clipPath = 'none';
+              wrap.style.transform = 'translateX(' + (-(1 - p) * width).toFixed(1) + 'px)';
+              backEl.style.opacity = '0';
+              var edge = p * width;
+              shadowEl.style.opacity = (Math.sin(Math.PI * p) * 0.9).toFixed(3);
+              shadowEl.style.left = edge.toFixed(1) + 'px';
+              shadowEl.style.width = Math.min(96, width * 0.26).toFixed(1) + 'px';
+              return;
+            }
+
+            wrap.style.transform = 'none';
+            wrap.style.clipPath = 'inset(0px ' + (width - fold).toFixed(1) + 'px 0px 0px)';
+            if (p >= 0.985) {
+              backEl.style.opacity = '0';
+              shadowEl.style.opacity = '0';
+              return;
+            }
+            backEl.style.opacity = '1';
+            backEl.style.width = turned.toFixed(1) + 'px';
+            backEl.style.left = (fold - turned).toFixed(1) + 'px';
+            shadowEl.style.opacity = (Math.sin(Math.PI * p) * 0.95).toFixed(3);
+            shadowEl.style.left = fold.toFixed(1) + 'px';
+            shadowEl.style.width = Math.min(96, width * 0.26).toFixed(1) + 'px';
+          }
+
+          function animateTo(target, duration, easing) {
+            cancelAnimationFrame(state.raf);
+            var from = state.p;
+            var startedAt = performance.now();
+            var fn = easing || easeOutCubic;
+            state.animating = true;
+            function frame(now) {
+              var t = duration <= 0 ? 1 : Math.min(1, (now - startedAt) / duration);
+              applyProgress(from + (target - from) * fn(t));
+              if (t < 1) {
+                state.raf = requestAnimationFrame(frame);
+              } else {
+                state.animating = false;
+              }
+            }
+            state.raf = requestAnimationFrame(frame);
+          }
+
+          function buildWrap(ov, lf) {
+            var w = document.createElement('div');
+            w.id = 'bnsCurlSheet';
+            var b = document.createElement('div');
+            b.id = 'bnsCurlBack';
+            var s = document.createElement('div');
+            s.id = 'bnsCurlShadow';
+
+            ov.insertBefore(s, lf);
+            ov.insertBefore(w, lf);
+            w.appendChild(lf);
+            ov.appendChild(b);
+
+            ov.classList.add('bns-curl-ready');
+            return { wrap: w, back: b, shadow: s };
+          }
+
+          function ensure() {
+            var ov = document.getElementById('nrTurnOverlay');
+            var lf = document.getElementById('nrTurnTopLeaf');
+            if (!ov || !lf) { return false; }
+
+            if (!lf.parentNode || lf.parentNode.id !== 'bnsCurlSheet') {
+              buildWrap(ov, lf);
+            }
+
+            overlay = ov;
+            leaf = lf;
+            wrap = lf.parentNode;
+            backEl = ov.querySelector('#bnsCurlBack');
+            shadowEl = ov.querySelector('#bnsCurlShadow');
+
+            if (ov !== lastOverlay) {
+              lastOverlay = ov;
+              wasActive = ov.classList.contains('active');
+              if (observer) { observer.disconnect(); }
+              observer = new MutationObserver(onOverlayClassChange);
+              observer.observe(ov, { attributes: true, attributeFilter: ['class'] });
+            }
+            return true;
+          }
+
+          function onOverlayClassChange() {
+            if (!overlay) { return; }
+            var active = overlay.classList.contains('active');
+            if (active && !wasActive) {
+              wasActive = true;
+              try {
+                startTurn();
+              } catch (e) {
+                // 出错就退回站点自带的滑移翻页，避免卡成静止画面
+                overlay.classList.remove('bns-curl-ready');
+              }
+            } else if (!active && wasActive) {
+              wasActive = false;
+              cancelAnimationFrame(state.raf);
+              state.animating = false;
+            }
+          }
+
+          function startTurn() {
+            if (!leaf) { return; }
+            var inline = leaf.style.transform || '';
+            var dir = /-106%/.test(inline) ? 'next' : 'prev';
+            if (drag.dir) { dir = drag.dir; }
+            state.dir = dir;
+
+            if (overlay && overlay.classList.contains('is-dragging')) {
+              applyProgress(progressFor(dir, drag.dx));
+            } else {
+              applyProgress(dir === 'next' ? 0 : 1);
+              animateTo(dir === 'next' ? 1 : 0, 380, easeInOutCubic);
+            }
+          }
+
+          function progressFor(dir, dx) {
+            var width = overlayWidth();
+            if (dir === 'next') { return clamp(-dx / width, 0, 1); }
+            return clamp(1 + dx / width, 0, 1);
+          }
+
+          function readerIsOpen() {
+            var reader = document.getElementById('novelReaderOverlay');
+            if (!reader || !reader.classList.contains('open')) { return false; }
+            if (reader.classList.contains('is-scroll-mode')) { return false; }
+            return true;
+          }
+
+          function isInteractiveTarget(target) {
+            if (!target || !target.closest) { return false; }
+            return !!target.closest('button, a, input, textarea, select, .nr-hl-popover, .nr-theme-sheet, .nr-note-modal, .nr-sub-backdrop, .nr-full-modal, .nr-toc-modal');
+          }
+
+          function onPointerDown(e) {
+            if (!readerIsOpen() || isInteractiveTarget(e.target)) { return; }
+            drag.active = true;
+            drag.dir = null;
+            drag.x0 = e.clientX;
+            drag.y0 = e.clientY;
+            drag.dx = 0;
+          }
+
+          function onPointerMove(e) {
+            if (!drag.active) { return; }
+            var dx = e.clientX - drag.x0;
+            var dy = e.clientY - drag.y0;
+            if (!drag.dir) {
+              if (Math.abs(dx) < 8) { return; }
+              if (Math.abs(dy) > Math.abs(dx)) { return; }
+              drag.dir = dx < 0 ? 'next' : 'prev';
+            }
+            drag.dx = dx;
+            if (!overlay || !overlay.classList.contains('active')) { return; }
+            applyProgress(progressFor(drag.dir, dx));
+          }
+
+          function onPointerUp() {
+            if (!drag.active) { return; }
+            var dir = drag.dir;
+            drag.active = false;
+            drag.dir = null;
+            if (!dir || !overlay || !overlay.classList.contains('active')) { return; }
+            var width = overlayWidth();
+            var scaled = drag.dx / (width / 390);
+            var commit = dir === 'next' ? scaled < -36 : scaled > 36;
+            animateTo(commit ? (dir === 'next' ? 1 : 0) : (dir === 'next' ? 0 : 1), 300, easeOutCubic);
+          }
+
+          function onPointerCancel() {
+            if (!drag.active) { return; }
+            var dir = drag.dir;
+            drag.active = false;
+            drag.dir = null;
+            if (!dir || !overlay || !overlay.classList.contains('active')) { return; }
+            animateTo(dir === 'next' ? 0 : 1, 220, easeOutCubic);
+          }
+
+          installStyle();
+          ensure();
+
+          document.addEventListener('pointerdown', onPointerDown, true);
+          document.addEventListener('pointermove', onPointerMove, true);
+          document.addEventListener('pointerup', onPointerUp, true);
+          document.addEventListener('pointercancel', onPointerCancel, true);
+
+          setInterval(function () {
+            installStyle();
+            ensure();
+          }, 600);
+        })();
+        """#
     }
 
     private static let bootstrapScript = #"""
