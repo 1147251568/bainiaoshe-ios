@@ -246,35 +246,48 @@ final class ShellViewController: UIViewController {
           return nativeMatchMedia(query);
         };
       } catch (e) {}
+
       window.__BAINIAO_IOS_SHELL__ = true;
-      function post(payload) {
-        try { window.webkit.messageHandlers.jmsBridge.postMessage(payload); } catch (e) {}
-      }
-      function isDark() {
+
+      function post(dark) {
         try {
-          var attr = document.documentElement.getAttribute('data-theme');
-          if (attr === 'dark') { return true; }
-          if (attr === 'light') { return false; }
-          if (window.JmsThemeMode && typeof window.JmsThemeMode.isDark === 'function') {
-            return !!window.JmsThemeMode.isDark();
-          }
-          return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        } catch (e) {
-          return false;
-        }
-      }
-      window.syncIosStatusBar = function () {
-        post({ type: 'theme', dark: isDark() });
-      };
-      function watch() {
-        try {
-          window.syncIosStatusBar();
-          var target = document.documentElement;
-          if (!target || !window.MutationObserver) { return; }
-          new MutationObserver(function () { window.syncIosStatusBar(); })
-            .observe(target, { attributes: true, attributeFilter: ['data-theme'] });
+          window.webkit.messageHandlers.jmsBridge.postMessage({ type: 'bar', dark: !!dark });
         } catch (e) {}
       }
+
+      function isBarDark() {
+        try {
+          var root = document.documentElement;
+          if (!root) { return false; }
+          if (root.getAttribute('data-ios-bar-dark') === '1') { return true; }
+          if (root.getAttribute('data-ios-bar-dark') === null && root.getAttribute('data-theme') === 'dark') {
+            return true;
+          }
+        } catch (e) {}
+        return false;
+      }
+
+      function sync() {
+        post(isBarDark());
+      }
+
+      window.syncIosStatusBar = sync;
+
+      function watch() {
+        sync();
+        try {
+          var root = document.documentElement;
+          if (root && window.MutationObserver) {
+            new MutationObserver(sync).observe(root, {
+              attributes: true,
+              attributeFilter: ['data-theme', 'data-ios-bar-dark']
+            });
+          }
+          document.addEventListener('visibilitychange', sync);
+          window.addEventListener('pageshow', sync);
+        } catch (e) {}
+      }
+
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', watch);
       } else {
@@ -290,10 +303,11 @@ extension ShellViewController: WKScriptMessageHandler {
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == Site.bridgeName,
-              let payload = message.body as? [String: Any],
-              let type = payload["type"] as? String,
-              type == "theme"
+              let payload = message.body as? [String: Any]
         else { return }
+
+        let type = payload["type"] as? String
+        guard type == "bar" || type == "theme" else { return }
 
         let dark = (payload["dark"] as? Bool) ?? ((payload["dark"] as? NSNumber)?.boolValue ?? false)
         isDarkTheme = dark
