@@ -27,9 +27,8 @@ final class ShellViewController: UIViewController {
     private var isPlayerOpen = false {
         didSet {
             guard isPlayerOpen != oldValue else { return }
-            setNeedsStatusBarAppearanceUpdate()
-            setNeedsUpdateOfHomeIndicatorAutoHidden()
-            setNeedsUpdateOfSupportedInterfaceOrientations()
+            updateStatusBarAndHomeIndicator()
+            refreshSupportedOrientations()
             if !isPlayerOpen {
                 requestOrientation(.portrait)
             }
@@ -40,8 +39,7 @@ final class ShellViewController: UIViewController {
     private var isPlayerFullscreen = false {
         didSet {
             guard isPlayerFullscreen != oldValue else { return }
-            setNeedsStatusBarAppearanceUpdate()
-            setNeedsUpdateOfHomeIndicatorAutoHidden()
+            updateStatusBarAndHomeIndicator()
             if isPlayerFullscreen {
                 requestOrientation(.landscapeLeft)
             }
@@ -210,6 +208,17 @@ final class ShellViewController: UIViewController {
     }
 
     // MARK: - Orientation
+
+    private func updateStatusBarAndHomeIndicator() {
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+    }
+
+    private func refreshSupportedOrientations() {
+        if #available(iOS 16.0, *) {
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
+    }
 
     private func requestOrientation(_ mask: UIInterfaceOrientationMask) {
         if #available(iOS 16.0, *) {
