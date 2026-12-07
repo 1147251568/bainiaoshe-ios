@@ -17,7 +17,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # 壳代码在 CI 里接上阅读器扩展（ReaderGreenTheme.swift / ShellExtras.swift 提供实现），已接上则跳过。
       - name: Wire reader extras
         run: |
           set -euo pipefail
@@ -25,15 +24,32 @@ jobs:
           import io, sys
           path = 'BaiNiaoShe/ShellViewController.swift'
           src = io.open(path, encoding='utf-8').read()
+          orig = src
+
           anchor = '        controller.add(self, name: Site.bridgeName)'
-          call = '        Self.installReaderExtras(on: controller)\n'
-          if 'installReaderExtras(on: controller)' in src:
-              print('reader extras already wired')
+          if 'installReaderExtras(on: controller)' not in src:
+              if anchor not in src: sys.exit('bridge anchor missing')
+              src = src.replace(anchor, '        Self.installReaderExtras(on: controller)\n' + anchor, 1)
+
+          if 'isReaderOpen' not in src:
+              old_hidden = '    override var prefersStatusBarHidden: Bool {\n        isPlayerOpen\n    }'
+              new_hidden = '    override var prefersStatusBarHidden: Bool {\n        isPlayerOpen || isReaderOpen\n    }'
+              if old_hidden not in src: sys.exit('status bar anchor missing')
+              src = src.replace(old_hidden, new_hidden, 1)
+              prop_anchor = '    // MARK: - Player gesture state'
+              if prop_anchor not in src: sys.exit('property anchor missing')
+              prop = '    /// 阅读器（小说/漫画）打开时隐藏系统状态栏，做沉浸式全屏。\n    private var isReaderOpen = false {\n        didSet {\n            guard isReaderOpen != oldValue else { return }\n            updateStatusBarAndHomeIndicator()\n        }\n    }\n\n'
+              src = src.replace(prop_anchor, prop + prop_anchor, 1)
+              case_anchor = '        case "player":'
+              if case_anchor not in src: sys.exit('case anchor missing')
+              reader_case = '        case "reader":\n            let mode = payload["mode"] as? String ?? "none"\n            isReaderOpen = (mode != "none")\n'
+              src = src.replace(case_anchor, reader_case + case_anchor, 1)
+
+          if src != orig:
+              io.open(path, 'w', encoding='utf-8').write(src)
+              print('patched shell for reader extras')
           else:
-              if anchor not in src:
-                  sys.exit('anchor not found: ' + path)
-              io.open(path, 'w', encoding='utf-8').write(src.replace(anchor, call + anchor, 1))
-              print('wired reader extras into shell')
+              print('shell already patched')
           PY
 
       - name: Prepare app icon
@@ -90,11 +106,12 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.10
-          name: 白鸟社 1.0.10 · 未签名 IPA
+          tag_name: v1.0.11
+          name: 白鸟社 1.0.11 · 未签名 IPA
           body: |
             白鸟社 iOS 客户端（WKWebView 封装，未签名）。
 
+            - 1.0.11：小说/漫画阅读器打开时隐藏系统状态栏，真正全屏沉浸阅读（关闭后恢复）
             - 1.0.10：阅读器灵动岛适配补兜底（env(safe-area-inset-top) 取不到时按机型补 17px）
             - 1.0.9：小说顶栏下移避开状态栏，漫画阅读页顶部不再被时钟压住，漫画状态栏改深色字
             - 1.0.8：轻小说阅读器新增「护眼绿」主题（豆沙绿 #C7EDCC 整页换色，选择记忆到下次打开）

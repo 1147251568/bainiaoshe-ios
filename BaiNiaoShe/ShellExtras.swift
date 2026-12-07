@@ -1,7 +1,7 @@
 import Foundation
 import WebKit
 
-/// 阅读器体验补丁：灵动岛/刘海安全区适配（小说顶栏 & 漫画阅读器）+ 漫画阅读状态栏配色。
+/// 阅读器体验补丁：灵动岛/刘海安全区适配（小说顶栏 & 漫画阅读器）+ 沉浸式全屏 + 漫画状态栏配色。
 /// 全部靠注入 CSS/JS 完成，不改站点源码；在站点自身布局之上做增量偏移。
 extension ShellViewController {
 
@@ -70,6 +70,43 @@ extension ShellViewController {
             return !!(m && m.classList.contains('open'));
           }
 
+          // 阅读器（小说/漫画）打开时上报原生，壳里隐藏系统状态栏，进入沉浸式全屏。
+          function readerMode() {
+            if (mangaOpen()) { return 'manga'; }
+            var n = document.querySelector('.novel-reader-overlay.open');
+            return n ? 'novel' : 'none';
+          }
+
+          var lastMode = null;
+          var sysTopPinned = false;
+
+          function reportReader(mode) {
+            if (mode === lastMode) { return; }
+            lastMode = mode;
+            try {
+              window.webkit.messageHandlers.jmsBridge.postMessage({ type: 'reader', mode: mode });
+            } catch (e) {}
+          }
+
+          // 状态栏一隐藏，个别机型 env(safe-area-inset-top) 会掉成 0，页面整体上移；
+          // 阅读时把隐藏前的 --sys-top 固定住，保证阅读器布局不跳。
+          function pinSysTop(on) {
+            var root = document.documentElement;
+            if (on) {
+              if (!window.__bnsSysTopPx) {
+                var pad = parseFloat(getComputedStyle(document.body).paddingTop) || 0;
+                if (pad >= 20) { window.__bnsSysTopPx = pad; }
+              }
+              if (window.__bnsSysTopPx && !sysTopPinned) {
+                root.style.setProperty('--sys-top', window.__bnsSysTopPx + 'px');
+                sysTopPinned = true;
+              }
+            } else if (sysTopPinned) {
+              root.style.removeProperty('--sys-top');
+              sysTopPinned = false;
+            }
+          }
+
           function currentBarDark() {
             var root = document.documentElement;
             var attr = root.getAttribute('data-ios-bar-dark');
@@ -81,13 +118,15 @@ extension ShellViewController {
             try { window.webkit.messageHandlers.jmsBridge.postMessage({ type: 'bar', dark: !!dark }); } catch (e) {}
           }
 
-          // 漫画阅读器是白底，页面顶部留白 50px 左右，状态栏必须用深色字，否则白字看不见。
           var barSaved = null;
           var wasOpen = false;
 
           function tick() {
             injectStyle();
             ensureExtra();
+            var mode = readerMode();
+            reportReader(mode);
+            pinSysTop(mode !== 'none');
             var open = mangaOpen();
             if (open) {
               if (!wasOpen) { barSaved = currentBarDark(); }
