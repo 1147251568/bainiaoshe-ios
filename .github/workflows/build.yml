@@ -17,6 +17,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # 壳代码在 CI 里接上阅读器扩展（ReaderGreenTheme.swift / ShellExtras.swift 提供实现），已接上则跳过。
       - name: Wire reader extras
         run: |
           set -euo pipefail
@@ -36,10 +37,12 @@ jobs:
               new_hidden = '    override var prefersStatusBarHidden: Bool {\n        isPlayerOpen || isReaderOpen\n    }'
               if old_hidden not in src: sys.exit('status bar anchor missing')
               src = src.replace(old_hidden, new_hidden, 1)
+
               prop_anchor = '    // MARK: - Player gesture state'
               if prop_anchor not in src: sys.exit('property anchor missing')
               prop = '    /// 阅读器（小说/漫画）打开时隐藏系统状态栏，做沉浸式全屏。\n    private var isReaderOpen = false {\n        didSet {\n            guard isReaderOpen != oldValue else { return }\n            updateStatusBarAndHomeIndicator()\n        }\n    }\n\n'
               src = src.replace(prop_anchor, prop + prop_anchor, 1)
+
               case_anchor = '        case "player":'
               if case_anchor not in src: sys.exit('case anchor missing')
               reader_case = '        case "reader":\n            let mode = payload["mode"] as? String ?? "none"\n            isReaderOpen = (mode != "none")\n'
@@ -106,15 +109,16 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.15
-          name: 白鸟社 1.0.15 · 未签名 IPA
+          tag_name: v1.0.16
+          name: 白鸟社 1.0.16 · 未签名 IPA
           body: |
             白鸟社 iOS 客户端（WKWebView 封装，未签名）。
 
+            - 1.0.16：关闭按钮按标记位置下移，落到灵动岛下方、正文上方的留白带（原来还挤在屏幕最顶部）
             - 1.0.15：关闭按钮下移，离屏幕顶部留出与灵动岛齐平的呼吸位置
             - 1.0.14：找到真凶——站点 PWA 取色条 #pwa-safepill/#pwa-barsample（6px 固定条、z-index 最高、阅读时被刷成米色）压在浮层上方，阅读态隐藏它，顶部彻底无条
             - 1.0.13：阅读器贴顶硬修正（inline 强制 top:0 + 负 margin 顶齐 + 页面底色同色）
-            - 1.0.12：修掉隐藏状态栏后阅读器顶部残留的浅色空条，小说/漫画铺满全屏
+            - 1.0.12：修掉隐藏状态栏后阅读器顶部残留的浅色空条，小说/漫画真正铺满全屏（漫画顶部直接显示画面）
             - 1.0.11：小说/漫画阅读器打开时隐藏系统状态栏，真正全屏沉浸阅读（关闭后恢复）
             - 1.0.10：阅读器灵动岛适配补兜底（env(safe-area-inset-top) 取不到时按机型补 17px）
             - 1.0.9：小说顶栏下移避开状态栏，漫画阅读页顶部不再被时钟压住，漫画状态栏改深色字

@@ -4,13 +4,15 @@ import WebKit
 /// 阅读器体验补丁：真全屏（隐藏状态栏 / 去掉顶部残留空条）+ 漫画阅读状态栏配色。
 /// 全部靠注入 CSS/JS 完成，不改站点源码。
 ///
-/// 顶部那条浅色横条来自站点的 PWA 取色条 `#pwa-safepill / #pwa-barsample`
-/// （height:6px、fixed、z-index:2147483647），站点用 `:has(#novelReaderOverlay.open) … { background:#fefcf5 }`
-/// 把它刷成米色并压在浮层最上层。1.0.14 起阅读态直接隐藏取色条。
-/// 另保留浮层贴顶的 CSS + JS 硬修正：
-///   1) inline !important 的 top:0 / border-top-width:0；
+/// 站点给阅读器浮层加了 13.9px 的 border-top（模拟状态栏占位），并把浮层 top 设成
+/// --overlay-top（隐藏状态栏后仍会剩几到十几 pt）；另外还有一条 PWA 取色条
+/// `#pwa-safepill / #pwa-barsample`（height:6px、fixed、z-index:2147483647），
+/// 站点用 `:has(#novelReaderOverlay.open) … { background:#fefcf5 }` 把它刷成米色，
+/// 压在浮层最上层——这才是那条怎么都去不掉的浅色横条。
+/// 1.0.14 起阅读态直接隐藏取色条，同时保留浮层贴顶的 CSS + JS 硬修正：
+///   1) 直接给浮层写 inline !important 的 top:0 / border-top-width:0；
 ///   2) 量出浮层离屏幕顶还剩多少，用负 margin-top 顶上去；
-///   3) 把 html/body 背景临时改成阅读器底色。
+///   3) 把 html/body 背景临时改成阅读器底色，任何残余缝隙都不会露出页面底色。
 extension ShellViewController {
 
     static func installReaderExtras(on controller: WKUserContentController) {
@@ -38,7 +40,7 @@ extension ShellViewController {
             'html.is-real-phone .novel-reader-overlay.open{bottom:auto !important;height:100vh !important;}',
             'html.is-real-phone #mangaReaderOverlay.open{bottom:0px !important;height:auto !important;}',
             'html.bns-r-open .nr-top-bar,html.bns-r-open .nr-leaf-top{height:calc(var(--bns-island) + 8px) !important;padding-top:var(--bns-island) !important;}',
-            'html.bns-r-open #nrCloseBtn{top:calc(var(--bns-island) / 2 - 14px) !important;}',
+            'html.bns-r-open #nrCloseBtn{top:calc(var(--bns-island) - 10px) !important;}',
             'html.bns-r-open #mangaReaderOverlay .mreader-stage{padding-top:0px !important;}',
             'html.bns-r-open #mangaReaderOverlay .mreader-stage.mode-paged .mreader-page-card{padding-top:0px !important;}',
             'html.bns-r-open #mangaReaderOverlay .mreader-brightness-veil{top:0px !important;bottom:0px !important;}',
